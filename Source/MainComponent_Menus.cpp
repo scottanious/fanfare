@@ -1126,6 +1126,8 @@ void MainComponent::showClickPopover() {
     juce::Label midiBindingLbl{"", "Not set"};
     juce::TextButton midiLearnBtn{"Learn"};
     juce::TextButton midiClearBtn{"Clear"};
+    juce::Label midiModeLbl{"", "MIDI ACTION"};
+    juce::ComboBox midiModeCombo;
     juce::TextButton startStopBtn{"START CLICK"};
     bool learningMidi = false;
     unsigned midiLearnAttempt = 0;
@@ -1194,9 +1196,29 @@ void MainComponent::showClickPopover() {
                                ThemeManager::get(Theme::Role::textDim));
       addAndMakeVisible(midiBindingLbl);
 
+      auto &triggers = SetupMidiTriggers::getInstance();
+      midiModeLbl.setFont(BoutiqueLookAndFeel::condensedFont(11.0f, 0.04f));
+      addAndMakeVisible(midiModeLbl);
+      midiModeCombo.addItem("Toggle on press", 1);
+      midiModeCombo.addItem("Follow CC (on/off)", 2);
+      midiModeCombo.setSelectedId(
+          triggers.getTrigger(SetupMidiTriggers::kClickToggleKey).followCcValue ? 2 : 1,
+          juce::dontSendNotification);
+      midiModeCombo.setTooltip(
+          "Follow CC turns on at 64 and off at 48 or below. Toggle on press flips the click on each new press.");
+      midiModeCombo.onChange = [this] {
+        auto &bindings = SetupMidiTriggers::getInstance();
+        auto binding = bindings.getTrigger(SetupMidiTriggers::kClickToggleKey);
+        if (binding.number >= 0) {
+          binding.followCcValue = midiModeCombo.getSelectedId() == 2;
+          bindings.setTrigger(SetupMidiTriggers::kClickToggleKey, binding);
+        }
+      };
+      addAndMakeVisible(midiModeCombo);
+
       Fanfare::setButtonRole(midiLearnBtn, Fanfare::ButtonRole::Standard);
       midiLearnBtn.setTooltip(
-          "Press a momentary button or raise a slider past halfway. Release or lower it before toggling again.");
+          "Press a button or raise a slider past halfway to learn its MIDI CC.");
       midiLearnBtn.onClick = [this] {
         if (learningMidi) {
           Fanfare::MidiLearnBus::getInstance().disarmIfOwner(this);
@@ -1222,6 +1244,7 @@ void MainComponent::showClickPopover() {
               t.isProgramChange = false;
               t.number = cc;
               t.channel = channel;
+              t.followCcValue = safeThis->midiModeCombo.getSelectedId() == 2;
               SetupMidiTriggers::getInstance().setTrigger(
                   SetupMidiTriggers::kClickToggleKey, t);
               safeThis->learningMidi = false;
@@ -1248,7 +1271,7 @@ void MainComponent::showClickPopover() {
       };
       addAndMakeVisible(startStopBtn);
       startTimerHz(10);
-      setSize(320, 248);
+      setSize(320, 280);
     }
 
     ~ClickPopoverComp() override {
@@ -1309,6 +1332,10 @@ void MainComponent::showClickPopover() {
       midiLearnBtn.setBounds(r4.removeFromRight(76).reduced(0, 1));
       r4.removeFromRight(4);
       midiBindingLbl.setBounds(r4);
+      r.removeFromTop(6);
+      auto r5 = r.removeFromTop(26);
+      midiModeLbl.setBounds(r5.removeFromLeft(102));
+      midiModeCombo.setBounds(r5);
       r.removeFromTop(10);
       startStopBtn.setBounds(r.removeFromTop(30));
     }
