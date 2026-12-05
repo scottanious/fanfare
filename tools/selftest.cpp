@@ -222,9 +222,10 @@ void runDefectRegressionTests(CheckFn&& check) {
                     wavFormat.createWriterFor(fos.get(), 44100.0, 2, 16, {}, 0));
                 if (writer) {
                     fos.release();
-                    juce::AudioBuffer<float> silence(2, 4410);
-                    silence.clear();
-                    wavWritten = writer->writeFromAudioSampleBuffer(silence, 0, silence.getNumSamples());
+                    juce::AudioBuffer<float> signal(2, 44100);
+                    for (int ch = 0; ch < signal.getNumChannels(); ++ch)
+                        std::fill_n(signal.getWritePointer(ch), signal.getNumSamples(), 0.25f);
+                    wavWritten = writer->writeFromAudioSampleBuffer(signal, 0, signal.getNumSamples());
                 }
             }
         }
@@ -240,6 +241,107 @@ void runDefectRegressionTests(CheckFn&& check) {
 
         check(loaded && !mp3Slot.isBypassed() && listener.playStartedCount >= 1,
               "D4: MP3 play notifies both RackSlot auto-unbypass and external listener");
+
+        auto& player = mp3Slot.getMp3Player();
+        player.setLevelerEnabled(false);
+        juce::AudioBuffer<float> audio(2, 512);
+        const auto render = [&] {
+            audio.clear();
+            player.processBlock(audio);
+        };
+        render();
+        const double fadeStart = player.getDeckPosition(0);
+        constexpr float fadeSeconds = 0.075f;
+        player.setCrossfadeDuration(fadeSeconds);
+        player.toggleTransport();
+        render();
+        const float firstFadePeak = audio.getMagnitude(0, audio.getNumSamples());
+        const auto fadeOut = player.getTransportFadeFeedback();
+        player.toggleTransport();
+        check(fadeOut.phase == Mp3PlayerProcessor::TransportFade::out && fadeOut.progress > 0.0f
+                  && player.getTransportFadeFeedback().phase == fadeOut.phase,
+              "MP3: feedback advances during fade-out and repeated toggles leave it running");
+        for (int i = 0; i < 5; ++i)
+            render();
+        const float lateFadePeak = audio.getMagnitude(0, audio.getNumSamples());
+        render();
+        const double pausedPosition = player.getDeckPosition(0);
+        render();
+        check(firstFadePeak > 0.2f && lateFadePeak < 0.15f && lateFadePeak > 0.0f
+                  && !player.isPlaying() && audio.getMagnitude(0, audio.getNumSamples()) == 0.0f
+                  && std::abs(pausedPosition - fadeStart - fadeSeconds) < 0.001
+                  && player.getDeckPosition(0) == pausedPosition,
+              "MP3: pause fades over Xfade duration and freezes the playhead");
+        player.play();
+        render();
+        const float firstResumePeak = audio.getMagnitude(0, audio.getNumSamples());
+        const auto fadeIn = player.getTransportFadeFeedback();
+        player.toggleTransport();
+        check(fadeIn.phase == Mp3PlayerProcessor::TransportFade::in && fadeIn.progress > 0.0f
+                  && player.getTransportFadeFeedback().phase == fadeIn.phase,
+              "MP3: feedback advances during fade-in and repeated toggles leave it running");
+        const double resumedPosition = player.getDeckPosition(0);
+        for (int i = 0; i < 5; ++i)
+            render();
+        const float lateResumePeak = audio.getMagnitude(0, audio.getNumSamples());
+        render();
+        check(player.isPlaying() && player.getDeckPosition(0) > pausedPosition
+                  && std::abs(resumedPosition - pausedPosition - 512.0 / 44100.0) < 0.001
+                  && firstResumePeak > 0.0f && firstResumePeak < 0.05f
+                  && lateResumePeak > 0.2f && lateResumePeak < 0.24f
+                  && audio.getMagnitude(0, audio.getNumSamples()) > 0.24f,
+              "MP3: play resumes at the paused position and fades in over Xfade");
+        check(player.getTransportFadeFeedback().phase == Mp3PlayerProcessor::TransportFade::none,
+              "MP3: transport feedback returns to steady playback at the end of the fade");
+        player.setCrossfadeDuration(0.0f);
+        const double cutPosition = player.getDeckPosition(0);
+        player.toggleTransport();
+        render();
+        check(!player.isPlaying() && player.getDeckPosition(0) == cutPosition,
+              "MP3: Xfade Cut pauses immediately");
+        player.play();
+        render();
+        check(player.isPlaying() && audio.getMagnitude(0, audio.getNumSamples()) > 0.24f,
+              "MP3: Xfade Cut resumes at full volume immediately");
+
+        const bool loadedB = wavWritten && player.loadFileToDeck(1, tempWav, false);
+        player.playDeck(0);
+        player.playDeck(1);
+        player.triggerCrossfadeToDeck(1, fadeSeconds);
+        render();
+        const double outgoingStart = player.getDeckPosition(0);
+        player.toggleTransport();
+        for (int i = 0; i < 7; ++i)
+            render();
+        const double outgoingPaused = player.getDeckPosition(0);
+        const double targetPaused = player.getDeckPosition(1);
+        check(loadedB && outgoingPaused > outgoingStart
+                  && !player.isDeckPlaying(0) && !player.isDeckPlaying(1),
+              "MP3: pause fades both decks during a crossfade");
+        player.play();
+        render();
+        check(!player.isDeckPlaying(0) && player.isDeckPlaying(1)
+                  && player.getDeckPosition(0) == outgoingPaused
+                  && player.getDeckPosition(1) > targetPaused,
+              "MP3: crossfade resume plays only the target deck");
+
+        player.stop();
+        player.addTrack(tempWav, "Test song", 1.0);
+        mp3Slot.setBypass(true);
+        player.play();
+        check(player.isPlaying() && player.hasLoadedTrack() && !mp3Slot.isBypassed(),
+              "MP3: play from stopped starts the playlist and unbypasses the strip");
+
+        const int midiBinding = Mp3PlayerProcessor::encodeMidiTransportBinding(3, 104);
+        player.setMidiTransportBinding(midiBinding);
+        check(player.getMidiTransportBinding() == midiBinding
+                  && !player.handleMidiTransportCc(2, 104, true)
+                  && !player.handleMidiTransportCc(3, 105, true)
+                  && player.handleMidiTransportCc(3, 104, false),
+              "MP3: MIDI binding matches only the learned CC and channel");
+        player.setMidiTransportBinding(-1);
+        check(!player.handleMidiTransportCc(3, 104, true),
+              "MP3: clearing MIDI Learn restores normal CC routing");
 
         mp3Slot.getMp3Player().stop();
         mp3Slot.getMp3Player().removeListener(&listener);

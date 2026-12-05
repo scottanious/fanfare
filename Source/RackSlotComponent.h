@@ -91,6 +91,7 @@ public:
   void showRenameDialog();
   void showLoadStripMenu();
   void showStripActionsMenu();
+  void showMp3TransportMenu();
   void showPluginConfigMenu(int chainIndex);
   juce::String getActiveNoteRangeString() const;
 
@@ -163,20 +164,21 @@ private:
   juce::ComboBox outputSelector;
   juce::Label noteRangeLabel;
 
-  // Clickable strip pill shown whenever MP3 tracks/playlists are loaded on
-  // this strip, so scrolling the mixer immediately reveals the MP3 strip and
-  // one click opens the MP3 player.
+  // Transport banner shown when this strip has MP3 tracks loaded.
   class Mp3BadgeButton : public juce::Button {
   public:
     Mp3BadgeButton() : juce::Button("Mp3Badge") {
       setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
-    void setState(int numTracks, bool isNowPlaying, float pulse) {
+    void setState(int numTracks, bool isNowPlaying, float pulse,
+                  Mp3PlayerProcessor::TransportFadeFeedback newFade) {
       if (trackCount != numTracks || playing != isNowPlaying ||
-          std::abs(pulsePhase - pulse) > 0.02f) {
+          std::abs(pulsePhase - pulse) > 0.02f ||
+          fade.phase != newFade.phase || fade.progress != newFade.progress) {
         trackCount = numTracks;
         playing = isNowPlaying;
         pulsePhase = pulse;
+        fade = newFade;
         repaint();
       }
     }
@@ -203,10 +205,12 @@ private:
     bool playing = false;
     bool compact = false;
     float pulsePhase = 0.0f;
+    Mp3PlayerProcessor::TransportFadeFeedback fade;
   };
 
   LEDIndicator midiLed{ThemeManager::get(Theme::Role::midiNote)};
   Mp3BadgeButton mp3BadgeBtn;
+  unsigned mp3LearnAttempt = 0;
 
   float curLeft = 0.0f;
   float curRight = 0.0f;
