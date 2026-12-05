@@ -623,8 +623,20 @@ private:
       int ccVal = msg.getControllerValue();
       int channel = msg.getChannel();
 
-      if (Fanfare::MidiLearnBus::getInstance().handleMidiCC(ccNum, ccVal, channel)) {
+      auto &learn = Fanfare::MidiLearnBus::getInstance();
+      const bool transportPress = kMp3DecksEnabled && learn.trackPress(ccNum, ccVal, channel);
+      if (learn.handleMidiCC(ccNum, ccVal, channel)) {
         return; // Intercepted by learn mode
+      }
+
+      if (kMp3DecksEnabled) {
+        bool handled = false;
+        for (int slotIndex = 1; slotIndex < engine.getNumSlots(); ++slotIndex) {
+          auto &player = engine.getSlot(slotIndex)->getMp3Player();
+          handled |= player.handleMidiTransportCc(channel, ccNum, transportPress);
+        }
+        if (handled)
+          return;
       }
     }
 

@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include <functional>
 #include <atomic>
+#include <array>
 
 namespace Fanfare {
 
@@ -78,6 +79,23 @@ public:
         return isArmedFlag.load();
     }
 
+    bool isArmedForOwner(const juce::Component* owner) const {
+        juce::SpinLock::ScopedLockType lock(learnLock);
+        return isArmedFlag.load() && currentOwner == owner;
+    }
+
+    // Update before handling Learn so capturing a press does not replay it
+    // against the new binding, even if its release arrives before the callback.
+    static constexpr int kPressValue = 64;
+    bool trackPress(int cc, int value, int channel) noexcept {
+        auto& held = ccHeld[static_cast<size_t>(channel - 1)][static_cast<size_t>(cc)];
+        if (value >= kPressValue)
+            return !held.exchange(true, std::memory_order_relaxed);
+        if (value <= 48)
+            held.store(false, std::memory_order_relaxed);
+        return false;
+    }
+
     juce::String armedLabel() const {
         juce::SpinLock::ScopedLockType lock(learnLock);
         if (!isArmedFlag.load())
@@ -146,6 +164,7 @@ private:
 
     mutable juce::SpinLock learnLock;
     Target currentTarget;
+    std::array<std::array<std::atomic<bool>, 128>, 16> ccHeld{};
     juce::Component* currentOwner = nullptr;
     std::function<void(int cc, int channel)> legacyCallback;
     std::atomic<bool> isArmedFlag{false};
