@@ -619,7 +619,7 @@ void MainComponent::setupSlotComponents() {
           }));
       addAndMakeVisible(midiEffectsOverlay.get());
       midiEffectsOverlay->centreWithSize(juce::jmin(getWidth() - 28, 620),
-                                         juce::jmin(getHeight() - 28, 410));
+                                         juce::jmin(getHeight() - 28, 545));
     };
 
     // Sampler Dialog
@@ -636,8 +636,8 @@ void MainComponent::setupSlotComponents() {
     };
 
     // MP3 Player Dialog
-    comp->onShowMp3Player = [this, slot] {
-      mp3Overlay.reset(new Mp3PlayerComponent(slot->getMp3Player(), [this] {
+    comp->onShowMp3Player = [this, slot, i] {
+      mp3Overlay.reset(new Mp3PlayerComponent(slot->getMp3Player(), i, [this] {
         mp3Overlay.reset();
         resized();
       }));

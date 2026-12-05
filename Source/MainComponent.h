@@ -45,6 +45,7 @@
 #include "QueueTilesPanel.h"
 #include "SnapshotRailComponent.h"
 #include "StartupWelcomeModal.h"
+#include "OnboardingModal.h"
 #include "PluginManagerOverlay.h"
 #include "PluginPickerOverlay.h"
 #include "BackupKeyboardMap.h"
@@ -107,6 +108,8 @@ public:
   void showAboutDialog();
   void showQuickStartDialog(bool isFirstRunPrompt = false);
   void showWelcomeModal();
+  void showOnboardingModal();
+  void showOnboardingTour();
   void showPluginManagerOverlay();
   void onStartupSplashFinished();
   bool liveMode = false;
@@ -141,6 +144,8 @@ public:
   }
 
   void showClickPopover();
+  void showMidiFeedbackDialog();
+  void showPrePerformanceChecklist(bool fromLiveMode = false);
   void showBackupKeyboardDialog();
   void showConfigOverlay();
   void setActiveMidiNoteLearner(juce::Component* learner) {
@@ -476,6 +481,8 @@ private:
   // ===== Studio shell (Nov 2026): menu bar + tool rail + context sidebar =====
   std::unique_ptr<juce::MenuBarComponent> menuBar;
   std::unique_ptr<Fanfare::StartupWelcomeModal> welcomeOverlay;
+  std::unique_ptr<Fanfare::OnboardingModal> onboardingOverlay;
+  std::unique_ptr<Fanfare::CoachMarkOverlay> coachMarkOverlay;
   std::unique_ptr<Fanfare::PluginManagerOverlay> pluginManagerOverlay;
   std::unique_ptr<Fanfare::PluginPickerOverlay> pluginPickerOverlay;
   Fanfare::ToolRail toolRail;
@@ -526,6 +533,8 @@ private:
   // thread (no cross-thread UI calls).
   juce::SpinLock midiStatusLock;
   juce::String midiStatusText;
+  double lastMidiClockMs = 0.0;
+  double smoothedClockPulseMs = 0.0;
   void noteMidiStatus(const juce::MidiMessage &msg);
   juce::String takeMidiStatusText() {
     const juce::SpinLock::ScopedLockType sl(midiStatusLock);
@@ -550,6 +559,33 @@ private:
     // Skip SysEx messages - they can cause issues and we don't need them
     if (incomingMsg.isSysEx())
       return;
+
+    // MIDI Clock In (24 PPQN) -> lock Host PlayHead, Arps, and Click BPM
+    if (engine.isMidiClockInEnabled()) {
+      if (incomingMsg.isMidiClock()) {
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+        if (lastMidiClockMs > 0.0) {
+          const double dt = nowMs - lastMidiClockMs;
+          if (dt >= 5.0 && dt <= 200.0) {
+            smoothedClockPulseMs = (smoothedClockPulseMs <= 0.0)
+                ? dt
+                : (smoothedClockPulseMs * 0.85 + dt * 0.15);
+            const double bpm = juce::jlimit(30.0, 260.0, 60000.0 / (smoothedClockPulseMs * 24.0));
+            engine.setMasterBpm(bpm);
+          }
+        }
+        lastMidiClockMs = nowMs;
+        return;
+      }
+      if (incomingMsg.isMidiStart() || incomingMsg.isMidiContinue()) {
+        engine.setPlayHeadPlaying(true);
+        return;
+      }
+      if (incomingMsg.isMidiStop()) {
+        engine.setPlayHeadPlaying(false);
+        return;
+      }
+    }
 
     const juce::MidiMessage msg =
         Fanfare::BackupKeyboardMap::getInstance().remapIncoming(incomingMsg);
@@ -618,25 +654,16 @@ private:
 
     // CC Learn takes precedence over live setup triggers so wiggling an already-bound
     // controller knob while armed learns the CC instead of switching songs.
+    bool backingTransportPress = false;
     if (msg.isController()) {
       int ccNum = msg.getControllerNumber();
       int ccVal = msg.getControllerValue();
       int channel = msg.getChannel();
 
       auto &learn = Fanfare::MidiLearnBus::getInstance();
-      const bool transportPress = kMp3DecksEnabled && learn.trackPress(ccNum, ccVal, channel);
+      backingTransportPress = learn.trackTransportPress(ccNum, ccVal, channel);
       if (learn.handleMidiCC(ccNum, ccVal, channel)) {
         return; // Intercepted by learn mode
-      }
-
-      if (kMp3DecksEnabled) {
-        bool handled = false;
-        for (int slotIndex = 1; slotIndex < engine.getNumSlots(); ++slotIndex) {
-          auto &player = engine.getSlot(slotIndex)->getMp3Player();
-          handled |= player.handleMidiTransportCc(channel, ccNum, transportPress);
-        }
-        if (handled)
-          return;
       }
     }
 
@@ -659,6 +686,16 @@ private:
           juce::MessageManager::callAsync([safeThis]() {
             if (safeThis != nullptr)
               safeThis->toggleIemClickTrack();
+          });
+        } else if (setupFile == SetupMidiTriggers::kPdfNextPageKey) {
+          juce::MessageManager::callAsync([safeThis]() {
+            if (safeThis != nullptr && safeThis->gigNotepadWindow != nullptr)
+              safeThis->gigNotepadWindow->nextPdfPage();
+          });
+        } else if (setupFile == SetupMidiTriggers::kPdfPrevPageKey) {
+          juce::MessageManager::callAsync([safeThis]() {
+            if (safeThis != nullptr && safeThis->gigNotepadWindow != nullptr)
+              safeThis->gigNotepadWindow->prevPdfPage();
           });
         } else {
           juce::MessageManager::callAsync([safeThis, setupFile]() {
@@ -715,12 +752,43 @@ private:
       }
       auto setupFile = value > 64 ? triggers.findSetupForTrigger(false, ccNum, channel)
                                   : juce::String{};
-      if (setupFile.isNotEmpty() && setupFile != SetupMidiTriggers::kClickToggleKey) {
+      if (auto binding = SetupMidiTriggers::parseBackingTrigger(setupFile)) {
+        if (binding->slotIndex < engine.getNumSlots() &&
+            engine.getSlot(binding->slotIndex)->getMp3Player().hasBackingTrackForMidi()) {
+          if (backingTransportPress) {
+            juce::Component::SafePointer<MainComponent> safeThis(this);
+            juce::MessageManager::callAsync([safeThis, binding = *binding]() {
+              if (safeThis == nullptr)
+                return;
+              auto &player = safeThis->engine.getSlot(binding.slotIndex)->getMp3Player();
+              if (!player.hasBackingTrackForMidi() || player.isBackingTrackFadePending())
+                return;
+              if (binding.action == SetupMidiTriggers::BackingAction::fadeStop)
+                player.stopWithFadeOut();
+              else
+                player.togglePlayPause();
+            });
+          }
+          return;
+        }
+      } else if (setupFile.isNotEmpty() && setupFile != SetupMidiTriggers::kClickToggleKey) {
         juce::Component::SafePointer<MainComponent> safeThis(this);
-        juce::MessageManager::callAsync([safeThis, setupFile]() {
-          if (safeThis != nullptr)
-            safeThis->loadRigFromFile(Fanfare::RigLibrary::getSongsDirectory().getChildFile(setupFile));
-        });
+        if (setupFile == SetupMidiTriggers::kPdfNextPageKey) {
+          juce::MessageManager::callAsync([safeThis]() {
+            if (safeThis != nullptr && safeThis->gigNotepadWindow != nullptr)
+              safeThis->gigNotepadWindow->nextPdfPage();
+          });
+        } else if (setupFile == SetupMidiTriggers::kPdfPrevPageKey) {
+          juce::MessageManager::callAsync([safeThis]() {
+            if (safeThis != nullptr && safeThis->gigNotepadWindow != nullptr)
+              safeThis->gigNotepadWindow->prevPdfPage();
+          });
+        } else {
+          juce::MessageManager::callAsync([safeThis, setupFile]() {
+            if (safeThis != nullptr)
+              safeThis->loadRigFromFile(Fanfare::RigLibrary::getSongsDirectory().getChildFile(setupFile));
+          });
+        }
         return;
       }
     }

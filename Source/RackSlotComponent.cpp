@@ -1,6 +1,4 @@
 #include "RackSlotComponent.h"
-#include "AppSettings.h"
-#include "MidiLearnBus.h"
 #include "ButtonRoles.h"
 #include "ThemeManager.h"
 #include "Logger.h"
@@ -8,9 +6,6 @@
 #include "MainComponent.h"
 
 namespace {
-juce::Identifier mp3TransportMidiSetting(int slotIndex) {
-  return juce::Identifier("mp3TransportMidiControl" + juce::String(slotIndex));
-}
 juce::String midiNoteName(double v) {
   static const char *names[] = {"C",  "C#", "D",  "D#", "E",  "F",
                                 "F#", "G",  "G#", "A",  "A#", "B"};
@@ -821,13 +816,18 @@ RackSlotComponent::RackSlotComponent(RackSlot &s, int index, juce::LookAndFeel &
 
   addAndMakeVisible(midiLed);
   addChildComponent(mp3BadgeBtn);
-  mp3BadgeBtn.setTooltip("Play / Pause MP3 | Right-click for MIDI Learn or to open the player");
-  if (kMp3DecksEnabled && slotIndex > 0 && slotIndex < FanfareConstants::kNumSlots) {
-    slot.getMp3Player().setMidiTransportBinding(
-        Fanfare::AppSettings::getInstance().getInt(mp3TransportMidiSetting(slotIndex), -1));
-  }
-  mp3BadgeBtn.onClick = [this] { slot.getMp3Player().toggleTransport(); };
-  mp3BadgeBtn.onRightClick = [this] { showMp3TransportMenu(); };
+  mp3BadgeBtn.setTooltip("Click: Play / Pause (with Xfade) | Right-click: Open MP3 Player");
+  mp3BadgeBtn.onClick = [this] {
+    auto &mp3 = slot.getMp3Player();
+    if (mp3.isPlaying() && !mp3.isFadingOutToPause())
+      mp3.pauseWithFadeOut();
+    else
+      mp3.play();
+  };
+  mp3BadgeBtn.onRightClick = [this] {
+    if (onShowMp3Player)
+      onShowMp3Player();
+  };
 
   addAndMakeVisible(noteRangeLabel);
   noteRangeLabel.setJustificationType(juce::Justification::centred);
@@ -903,7 +903,6 @@ RackSlotComponent::RackSlotComponent(RackSlot &s, int index, juce::LookAndFeel &
 }
 
 RackSlotComponent::~RackSlotComponent() {
-  Fanfare::MidiLearnBus::getInstance().disarmIfOwner(&mp3BadgeBtn);
   channelSlider.setLookAndFeel(nullptr);
   iemSlider.setLookAndFeel(nullptr);
   stopTimer();
@@ -938,55 +937,6 @@ bool RackSlotComponent::isUnusedEmptyStrip() const {
   return true;
 }
 
-void RackSlotComponent::showMp3TransportMenu() {
-  auto &learn = Fanfare::MidiLearnBus::getInstance();
-  const auto binding = slot.getMp3Player().getMidiTransportBinding();
-  juce::PopupMenu menu;
-  menu.addItem(1, "Open MP3 Player", onShowMp3Player != nullptr);
-  if (binding >= 0)
-    menu.addSectionHeader("CC " + juce::String(binding % 128) + " / Ch " +
-                          juce::String(binding / 128 + 1));
-  menu.addItem(2, learn.isArmedForOwner(&mp3BadgeBtn) ? "Cancel MIDI Learn"
-                                                     : "Learn MP3 Play/Pause MIDI CC");
-  menu.addItem(3, "Clear MIDI binding", binding >= 0);
-  juce::Component::SafePointer<RackSlotComponent> safeThis(this);
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&mp3BadgeBtn),
-                     [safeThis](int result) {
-    if (safeThis == nullptr || result == 0)
-      return;
-    if (result == 1) {
-      if (safeThis->onShowMp3Player)
-        safeThis->onShowMp3Player();
-      return;
-    }
-
-    const auto attempt = ++safeThis->mp3LearnAttempt;
-    auto &bus = Fanfare::MidiLearnBus::getInstance();
-    auto *owner = &safeThis->mp3BadgeBtn;
-    const auto saveBinding = [safeThis, attempt](int mappedCc) {
-      if (safeThis == nullptr || safeThis->mp3LearnAttempt != attempt)
-        return;
-      safeThis->slot.getMp3Player().setMidiTransportBinding(mappedCc);
-      Fanfare::AppSettings::getInstance().setInt(
-          mp3TransportMidiSetting(safeThis->slotIndex), mappedCc);
-    };
-    if (result == 3) {
-      bus.disarmIfOwner(owner);
-      saveBinding(-1);
-    } else if (bus.isArmedForOwner(owner)) {
-      bus.disarmIfOwner(owner);
-    } else {
-      Fanfare::MidiLearnBus::Target target;
-      target.label = "Strip " + juce::String(safeThis->slotIndex + 1) + " MP3 Play/Pause";
-      target.targetId = "mp3Transport";
-      target.minimumValue = Fanfare::MidiLearnBus::kPressValue;
-      bus.arm(std::move(target), owner, [saveBinding](int cc, int channel) {
-        saveBinding(Mp3PlayerProcessor::encodeMidiTransportBinding(channel, cc));
-      });
-    }
-  });
-}
-
 void RackSlotComponent::Mp3BadgeButton::paintButton(juce::Graphics &g,
                                                     bool isOver,
                                                     bool isDown) {
@@ -995,9 +945,6 @@ void RackSlotComponent::Mp3BadgeButton::paintButton(juce::Graphics &g,
   if (r.isEmpty())
     return;
 
-  using Phase = Mp3PlayerProcessor::TransportFade;
-  const bool transitioning = fade.phase != Phase::none;
-  const bool showingPause = transitioning ? fade.phase == Phase::in : playing;
   const juce::Colour baseCol = playing ? t.ok : t.accent;
   const float fillAlpha =
       isDown ? 0.30f
@@ -1013,21 +960,12 @@ void RackSlotComponent::Mp3BadgeButton::paintButton(juce::Graphics &g,
 
   const juce::Colour fgCol =
       isOver ? t.text : baseCol.interpolatedWith(t.text, 0.32f);
-  if (transitioning) {
-    const auto rail = r.reduced(3.0f, 1.0f).removeFromBottom(2.0f);
-    g.setColour(baseCol.withAlpha(0.25f));
-    g.fillRect(rail);
-    g.setColour(fgCol);
-    g.fillRect(rail.withWidth(rail.getWidth() * fade.progress));
-  }
   g.setColour(fgCol);
 
   if (compact) {
     g.setFont(t.isStudio() ? BoutiqueLookAndFeel::monoFont(9.5f, true)
                            : BoutiqueLookAndFeel::condensedFont(9.5f, 0.04f));
-    g.drawFittedText(transitioning ? (fade.phase == Phase::in ? "IN" : "OUT")
-                                  : (playing ? "PAUSE" : "PLAY"),
-                     getLocalBounds().reduced(1, 0),
+    g.drawFittedText(playing ? "PAUSE" : "PLAY", getLocalBounds().reduced(1, 0),
                      juce::Justification::centred, 1, 0.75f);
     return;
   }
@@ -1035,7 +973,7 @@ void RackSlotComponent::Mp3BadgeButton::paintButton(juce::Graphics &g,
   auto inner = r.reduced(6.0f, 0.0f);
   auto iconArea = inner.removeFromLeft(13.0f).withSizeKeepingCentre(11.0f, 11.0f);
 
-  if (showingPause) {
+  if (playing) {
     // Crisp pause bars (click to pause with fade-out)
     const float barW = 2.6f;
     const float barH = iconArea.getHeight() - 2.4f;
@@ -1052,9 +990,8 @@ void RackSlotComponent::Mp3BadgeButton::paintButton(juce::Graphics &g,
   }
 
   inner.removeFromLeft(3.0f);
-  juce::String label = transitioning ? (fade.phase == Phase::in ? "Fading in" : "Fading out")
-                                      : (playing ? "Pause" : "Play");
-  if (!transitioning && trackCount > 0 && getWidth() >= 96)
+  juce::String label = playing ? "Pause" : "Play";
+  if (trackCount > 0 && getWidth() >= 96)
     label << " (" << juce::String(trackCount) << ")";
 
   g.setFont(t.isStudio() ? BoutiqueLookAndFeel::uiFont(11.0f, true)
@@ -1104,13 +1041,13 @@ void RackSlotComponent::timerCallback() {
   if (kMp3DecksEnabled && !isReturn && !isMonitorIn) {
     auto &mp3 = slot.getMp3Player();
     const bool mp3Loaded = mp3.hasAnyTracks();
-    const bool mp3Playing = mp3Loaded && mp3.isPlaying();
+    const bool mp3Playing = mp3Loaded && mp3.isPlaying() && !mp3.isFadingOutToPause();
     const int mp3Count = mp3Loaded ? mp3.getPlaylistCount() : 0;
     const float pulse =
         mp3Playing ? (0.5f + 0.5f * std::sin((float)juce::Time::getMillisecondCounter() * 0.008f))
                    : 0.0f;
 
-    mp3BadgeBtn.setState(mp3Count, mp3Playing, pulse, mp3.getTransportFadeFeedback());
+    mp3BadgeBtn.setState(mp3Count, mp3Playing, pulse);
 
     if (mp3Loaded != prevMp3Loaded) {
       prevMp3Loaded = mp3Loaded;
@@ -1132,9 +1069,10 @@ void RackSlotComponent::timerCallback() {
           tip << " - " << juce::String(mp3Count) << (mp3Count == 1 ? " track" : " tracks");
         if (curTitle.isNotEmpty())
           tip << ": " << curTitle;
-        tip << " (Right-click for MIDI Learn or the player)";
+        tip << " (Right-click to open player)";
       }
       mp3BadgeBtn.setTooltip(tip);
+      mp3Button.setTooltip(tip);
     }
   }
 
@@ -3016,4 +2954,30 @@ void RackSlotComponent::showChannelSetupDrawer(juce::Component *anchor) {
                         : localAreaToGlobal(studioSetupBtnBounds);
   juce::CallOutBox::launchAsynchronously(std::move(comp), anchorRect,
                                          anchor ? anchor->getTopLevelComponent() : nullptr);
+}
+
+juce::Rectangle<int> RackSlotComponent::getLayersStackBounds() const {
+  return studioStackBounds;
+}
+
+juce::Rectangle<int> RackSlotComponent::getDynButtonBounds() const {
+  return customizeButton.getBounds();
+}
+
+juce::Rectangle<int> RackSlotComponent::getMp3ButtonBounds() const {
+  return mp3Button.getBounds();
+}
+
+juce::Rectangle<int> RackSlotComponent::getSamplerButtonBounds() const {
+  return samplerButton.getBounds();
+}
+
+juce::Rectangle<int> RackSlotComponent::getMidiModifierBounds() const {
+  return arpButton.getBounds();
+}
+
+juce::Rectangle<int> RackSlotComponent::getAudioIoBounds() const {
+  if (!studioInChipBounds.isEmpty() || !studioOutChipBounds.isEmpty())
+    return studioInChipBounds.getUnion(studioOutChipBounds);
+  return inputSelector.getBounds().getUnion(outputSelector.getBounds());
 }

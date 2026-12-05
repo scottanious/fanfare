@@ -307,34 +307,67 @@ public:
         hintLabel.setFont(BoutiqueLookAndFeel::uiFont(12.5f));
 
         addAndMakeVisible(templateLabel);
-        templateLabel.setText("Template:", juce::dontSendNotification);
+        templateLabel.setText("Pick your manufacturer, then your keyboard:",
+                              juce::dontSendNotification);
         templateLabel.setColour(juce::Label::textColourId,
                                 ThemeManager::get(Theme::Role::textDim));
         templateLabel.setFont(BoutiqueLookAndFeel::uiFont(12.5f));
 
-        addAndMakeVisible(templateBox);
-        templateBox.setTextWhenNothingSelected(
-            "Start from a keyboard template...");
-        {
-            const auto& templates = ControllerTemplateLibrary::all();
-            for (size_t i = 0; i < templates.size(); ++i) {
-                const auto& t = templates[i];
-                templateBox.addItem(
-                    t.displayName() +
-                        (t.verified ? juce::String()
-                                    : juce::String("  (unverified)")),
-                    (int) (100 + i));
+        makerListModel.owner = this;
+        modelListModel.owner = this;
+        makerNames = ControllerTemplateLibrary::makers();
+
+        auto stylePickerList = [](juce::ListBox& lb, juce::ListBoxModel* m) {
+            lb.setModel(m);
+            lb.setRowHeight(24);
+            lb.setColour(juce::ListBox::backgroundColourId,
+                         ThemeManager::get(Theme::Role::sunken));
+            lb.setColour(juce::ListBox::outlineColourId,
+                         ThemeManager::get(Theme::Role::border));
+            lb.setOutlineThickness(1);
+        };
+        stylePickerList(makerList, &makerListModel);
+        stylePickerList(modelList, &modelListModel);
+        addAndMakeVisible(makerList);
+        addAndMakeVisible(modelList);
+
+        // Pre-select the manufacturer/model matching the active profile, if any.
+        int initMakerRow = 0;
+        int initModelRow = -1;
+        const juce::String curName = p.getName().trim();
+        const auto& allTemplates = ControllerTemplateLibrary::all();
+        for (size_t mi = 0; mi < makerNames.size() && initModelRow < 0; ++mi) {
+            auto indices = ControllerTemplateLibrary::indicesForMaker(makerNames[mi]);
+            for (size_t ki = 0; ki < indices.size(); ++ki) {
+                if (allTemplates[indices[ki]].fullName().equalsIgnoreCase(curName)) {
+                    initMakerRow = (int) mi;
+                    initModelRow = (int) ki;
+                    break;
+                }
             }
         }
-        templateBox.onChange = [this] { applySelectedTemplate(); };
+        if (!makerNames.empty()) {
+            makerList.selectRow(initMakerRow, true, true);
+            refreshModelsForSelectedMaker();
+            if (initModelRow >= 0 && initModelRow < (int) filteredIndices.size())
+                modelList.selectRow(initModelRow, true, true);
+        }
 
         addAndMakeVisible(suggestBtn);
-        suggestBtn.setButtonText("Suggest a controller...");
+        suggestBtn.setButtonText("Request...");
         Fanfare::setButtonRole(suggestBtn, Fanfare::ButtonRole::Subtle);
         suggestBtn.setTooltip(
             "Keyboard not in the list? Tell the developer (sends maker/model "
             "over the internet; see the privacy policy).");
         suggestBtn.onClick = [this] { showSuggestDialog(); };
+
+        addAndMakeVisible(saveTemplateBtn);
+        saveTemplateBtn.setButtonText("Save as template...");
+        Fanfare::setButtonRole(saveTemplateBtn, Fanfare::ButtonRole::Standard);
+        saveTemplateBtn.setTooltip(
+            "Save your learned controls as a reusable template in the "
+            "Manufacturer -> Keyboard picker");
+        saveTemplateBtn.onClick = [this] { promptSaveAsTemplate(); };
 
         addAndMakeVisible(list);
         list.setModel(this);
@@ -393,20 +426,25 @@ public:
       b.removeFromTop(40);
       nameEditor.setBounds(b.removeFromTop(28));
       b.removeFromTop(6);
-      auto templateRow = b.removeFromTop(26);
-      templateLabel.setBounds(templateRow.removeFromLeft(88));
-      templateRow.removeFromLeft(6);
-      templateBox.setBounds(templateRow);
-      b.removeFromTop(6);
+      templateLabel.setBounds(b.removeFromTop(18));
+      b.removeFromTop(4);
+      auto pickerRow = b.removeFromTop(134);
+      const int makerW = juce::jmax(160, pickerRow.getWidth() * 38 / 100);
+      makerList.setBounds(pickerRow.removeFromLeft(makerW));
+      pickerRow.removeFromLeft(8);
+      modelList.setBounds(pickerRow);
+      b.removeFromTop(8);
       hintLabel.setBounds(b.removeFromTop(20));
       b.removeFromTop(6);
       auto bottom = b.removeFromBottom(30);
-      saveBtn.setBounds(bottom.removeFromRight(90));
-      bottom.removeFromRight(8);
-      cancelBtn.setBounds(bottom.removeFromRight(90));
-      suggestBtn.setBounds(bottom.removeFromLeft(190));
-      bottom.removeFromLeft(8);
-      addBtn.setBounds(bottom.removeFromLeft(120));
+      saveBtn.setBounds(bottom.removeFromRight(80));
+      bottom.removeFromRight(6);
+      cancelBtn.setBounds(bottom.removeFromRight(80));
+      addBtn.setBounds(bottom.removeFromLeft(112));
+      bottom.removeFromLeft(6);
+      saveTemplateBtn.setBounds(bottom.removeFromLeft(146));
+      bottom.removeFromLeft(6);
+      suggestBtn.setBounds(bottom.removeFromLeft(88));
       b.removeFromBottom(8);
       list.setBounds(b);
     }
@@ -522,13 +560,71 @@ private:
         list.repaint();
     }
 
-    // Fill the working list from the template the user picked in the box.
-    void applySelectedTemplate() {
-        const int id = templateBox.getSelectedId();
-        if (id < 100)
-            return;
+    struct MakerListModel final : public juce::ListBoxModel {
+        ControllerProfileEditor* owner = nullptr;
+        int getNumRows() override {
+            return owner ? (int) owner->makerNames.size() : 0;
+        }
+        void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool sel) override {
+            if (!owner || row < 0 || row >= (int) owner->makerNames.size())
+                return;
+            if (sel) {
+                g.setColour(ThemeManager::get(Theme::Role::accent).withAlpha(0.24f));
+                g.fillRect(0, 0, w, h);
+            }
+            g.setColour(sel ? ThemeManager::get(Theme::Role::text)
+                            : ThemeManager::get(Theme::Role::textDim));
+            g.setFont(BoutiqueLookAndFeel::uiFont(12.5f, sel));
+            g.drawText(owner->makerNames[(size_t) row], 8, 0, w - 16, h,
+                       juce::Justification::centredLeft, true);
+        }
+        void selectedRowsChanged(int lastRowSelected) override {
+            if (owner && lastRowSelected >= 0)
+                owner->refreshModelsForSelectedMaker();
+        }
+    };
+
+    struct ModelListModel final : public juce::ListBoxModel {
+        ControllerProfileEditor* owner = nullptr;
+        int getNumRows() override {
+            return owner ? (int) owner->filteredIndices.size() : 0;
+        }
+        void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool sel) override {
+            if (!owner || row < 0 || row >= (int) owner->filteredIndices.size())
+                return;
+            const auto& t = ControllerTemplateLibrary::all()[owner->filteredIndices[(size_t) row]];
+            if (sel) {
+                g.setColour(ThemeManager::get(Theme::Role::accent).withAlpha(0.24f));
+                g.fillRect(0, 0, w, h);
+            }
+            g.setColour(sel ? ThemeManager::get(Theme::Role::text)
+                            : ThemeManager::get(Theme::Role::textDim));
+            g.setFont(BoutiqueLookAndFeel::uiFont(12.5f, sel));
+            g.drawText(t.modelAndModeDisplay(), 8, 0, w - 16, h,
+                       juce::Justification::centredLeft, true);
+        }
+        void listBoxItemClicked(int row, const juce::MouseEvent&) override {
+            if (owner && row >= 0 && row < (int) owner->filteredIndices.size())
+                owner->applyTemplateAtIndex(owner->filteredIndices[(size_t) row]);
+        }
+    };
+
+    void refreshModelsForSelectedMaker() {
+        const int r = makerList.getSelectedRow();
+        if (r < 0 || r >= (int) makerNames.size()) {
+            filteredIndices.clear();
+        } else {
+            filteredIndices =
+                ControllerTemplateLibrary::indicesForMaker(makerNames[(size_t) r]);
+        }
+        modelList.deselectAllRows();
+        modelList.updateContent();
+        modelList.repaint();
+    }
+
+    // Fill the working list from the template the user picked in the right pane.
+    void applyTemplateAtIndex(size_t idx) {
         const auto& templates = ControllerTemplateLibrary::all();
-        const size_t idx = (size_t) (id - 100);
         if (idx >= templates.size())
             return;
         const auto& t = templates[idx];
@@ -545,9 +641,125 @@ private:
         list.updateContent();
         hintLabel.setText(juce::String((int) working.size()) +
                               " controls loaded from " + t.displayName() +
-                              ". Review, Learn anything you have remapped, "
-                              "then Save.",
+                              (t.verified ? ". Review, Learn any remapped CCs, then Save."
+                                          : " (unverified - verify CCs with Learn, then Save)."),
                           juce::dontSendNotification);
+    }
+
+    void promptSaveAsTemplate() {
+        auto* aw = new juce::AlertWindow(
+            "Save as reusable template",
+            "Save your learned CC map into your local template library so it "
+            "stays available in Manufacturer -> Keyboard forever.",
+            juce::MessageBoxIconType::NoIcon);
+        juce::String defaultMaker = "Custom";
+        if (makerList.getSelectedRow() >= 0 &&
+            makerList.getSelectedRow() < (int) makerNames.size()) {
+            defaultMaker = makerNames[(size_t) makerList.getSelectedRow()];
+        } else {
+            const auto raw = nameEditor.getText().trim();
+            if (raw.containsChar(' '))
+                defaultMaker = raw.upToFirstOccurrenceOf(" ", false, false);
+        }
+        juce::String defaultModel = nameEditor.getText().trim();
+        if (defaultModel.startsWithIgnoreCase(defaultMaker + " "))
+            defaultModel = defaultModel.substring(defaultMaker.length() + 1).trim();
+        if (defaultModel.isEmpty())
+            defaultModel = "My Controller";
+
+        aw->addTextEditor("maker", defaultMaker, "Manufacturer:");
+        aw->addTextEditor("model", defaultModel, "Keyboard / Model:");
+        aw->addButton("Save Template", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+
+        juce::Component::SafePointer<ControllerProfileEditor> safeThis(this);
+        aw->enterModalState(
+            true,
+            juce::ModalCallbackFunction::create([safeThis, aw](int res) {
+                if (res != 1 || safeThis == nullptr)
+                    return;
+                const juce::String maker = aw->getTextEditorContents("maker").trim();
+                const juce::String model = aw->getTextEditorContents("model").trim();
+                if (model.isEmpty())
+                    return;
+
+                auto slugify = [](const juce::String& s) {
+                    juce::String out;
+                    for (int i = 0; i < s.length(); ++i) {
+                        const auto ch = juce::CharacterFunctions::toLowerCase(s[i]);
+                        if (juce::CharacterFunctions::isLetterOrDigit(ch))
+                            out += ch;
+                        else if (!out.endsWithChar('-'))
+                            out += '-';
+                    }
+                    return out.trimCharactersAtEnd("-");
+                };
+                const juce::String id =
+                    slugify((maker.isNotEmpty() ? maker + "-" : juce::String()) + model);
+                if (id.isEmpty())
+                    return;
+
+                juce::DynamicObject::Ptr obj = new juce::DynamicObject();
+                obj->setProperty("schema", 1);
+                obj->setProperty("id", id);
+                obj->setProperty("make", maker.isNotEmpty() ? maker : juce::String("Custom"));
+                obj->setProperty("model", model);
+                obj->setProperty("kind", "controller");
+                obj->setProperty("mode", "User learned");
+                obj->setProperty("verified", true);
+                juce::Array<juce::var> arr;
+                for (const auto& c : safeThis->working) {
+                    if (c.name.trim().isEmpty() || c.cc < 0 || c.cc > 127)
+                        continue;
+                    juce::DynamicObject::Ptr co = new juce::DynamicObject();
+                    co->setProperty("name", c.name.trim());
+                    co->setProperty("type", "control");
+                    co->setProperty("cc", c.cc);
+                    arr.add(juce::var(co.get()));
+                }
+                obj->setProperty("controls", arr);
+                if (safeThis->pendingRowValid) {
+                    juce::Array<juce::var> row;
+                    for (int cc : safeThis->pendingRow)
+                        row.add(cc);
+                    obj->setProperty("drawbars9", row);
+                    obj->setProperty("drawbarRowName", safeThis->pendingRowName);
+                }
+
+                auto dir = ControllerTemplateLibrary::userTemplatesDirectory();
+                dir.createDirectory();
+                auto f = dir.getChildFile(id + ".json");
+                if (!f.replaceWithText(juce::JSON::toString(juce::var(obj.get()))))
+                    return;
+
+                ControllerTemplateLibrary::rescan();
+                safeThis->makerNames = ControllerTemplateLibrary::makers();
+                safeThis->makerList.updateContent();
+
+                const juce::String full =
+                    (maker.isNotEmpty() ? maker + " " : juce::String()) + model;
+                safeThis->nameEditor.setText(full, juce::dontSendNotification);
+
+                for (size_t mi = 0; mi < safeThis->makerNames.size(); ++mi) {
+                    if (safeThis->makerNames[mi].equalsIgnoreCase(
+                            maker.isNotEmpty() ? maker : juce::String("Custom"))) {
+                        safeThis->makerList.selectRow((int) mi, true, true);
+                        safeThis->refreshModelsForSelectedMaker();
+                        const auto& allT = ControllerTemplateLibrary::all();
+                        for (size_t ki = 0; ki < safeThis->filteredIndices.size(); ++ki) {
+                            if (allT[safeThis->filteredIndices[ki]].id == id) {
+                                safeThis->modelList.selectRow((int) ki, true, true);
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                }
+                safeThis->hintLabel.setText(
+                    "Saved template \"" + full + "\" to " + f.getFileName() + ".",
+                    juce::dontSendNotification);
+            }),
+            true);
     }
 
     void showSuggestDialog() {
@@ -568,11 +780,15 @@ private:
     juce::String pendingRowName;
     bool pendingRowValid = false;
     bool templateApplied = false;
+    std::vector<juce::String> makerNames;
+    std::vector<size_t> filteredIndices;
+    MakerListModel makerListModel;
+    ModelListModel modelListModel;
     juce::TextEditor nameEditor;
     juce::Label hintLabel;
-    juce::ComboBox templateBox;
+    juce::ListBox makerList, modelList;
     juce::Label templateLabel;
-    juce::TextButton suggestBtn;
+    juce::TextButton suggestBtn, saveTemplateBtn;
     juce::ListBox list;
     juce::TextButton addBtn, saveBtn, cancelBtn;
 
@@ -583,7 +799,7 @@ private:
 inline void showControllerProfileEditor() {
     juce::DialogWindow::LaunchOptions o;
     auto* ed = new ControllerProfileEditor();
-    ed->setSize(560, 640);
+    ed->setSize(620, 680);
     o.content.setOwned(ed);
     o.dialogTitle = "Controller profile";
     o.dialogBackgroundColour = ThemeManager::get(Theme::Role::panel);

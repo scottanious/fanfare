@@ -51,6 +51,27 @@ struct ControllerTemplate {
         return make + " " + model;
     }
 
+    juce::String modelOnlyName() const {
+        if (make.isNotEmpty() && model.startsWithIgnoreCase(make + " "))
+            return model.substring(make.length() + 1).trimStart();
+        return model;
+    }
+
+    juce::String modelAndModeDisplay() const {
+        juce::String s = modelOnlyName();
+        if (mode.isNotEmpty() && !mode.startsWithIgnoreCase("Imported from QLC+")) {
+            juce::String shortMode = mode.trim();
+            if (shortMode.length() > 42) {
+                const int sp = shortMode.substring(0, 42).lastIndexOfChar(' ');
+                shortMode = shortMode.substring(0, sp > 16 ? sp : 42).trimEnd() + "...";
+            }
+            s += "  [" + shortMode + "]";
+        }
+        if (!verified)
+            s += "  (unverified)";
+        return s;
+    }
+
     juce::String displayName() const {
         juce::String s = fullName();
         if (mode.isNotEmpty() && !mode.startsWithIgnoreCase("Imported from QLC+")) {
@@ -67,11 +88,46 @@ struct ControllerTemplate {
 
 class ControllerTemplateLibrary {
 public:
-    // Embedded set + user drop-in folders, sorted by make/model. Cached for
-    // the session.
+    // Embedded set + user drop-in folders, sorted by make/model.
     static const std::vector<ControllerTemplate>& all() {
-        static std::vector<ControllerTemplate> cached = build();
-        return cached;
+        return mutableCache();
+    }
+
+    // Re-scans embedded + user drop-in folders (e.g. after saving a user template).
+    static void rescan() {
+        mutableCache() = build();
+    }
+
+    // Sorted unique manufacturer names present in all().
+    static std::vector<juce::String> makers() {
+        std::vector<juce::String> out;
+        for (const auto& t : all()) {
+            const juce::String m = t.make.isNotEmpty() ? t.make : juce::String("Other");
+            bool seen = false;
+            for (const auto& ex : out) {
+                if (ex.equalsIgnoreCase(m)) { seen = true; break; }
+            }
+            if (!seen)
+                out.push_back(m);
+        }
+        std::sort(out.begin(), out.end(),
+                  [](const juce::String& a, const juce::String& b) {
+                      return a.compareIgnoreCase(b) < 0;
+                  });
+        return out;
+    }
+
+    // Indices into all() matching a given manufacturer name.
+    static std::vector<size_t> indicesForMaker(const juce::String& maker) {
+        std::vector<size_t> out;
+        const auto& list = all();
+        for (size_t i = 0; i < list.size(); ++i) {
+            const juce::String m =
+                list[i].make.isNotEmpty() ? list[i].make : juce::String("Other");
+            if (m.equalsIgnoreCase(maker))
+                out.push_back(i);
+        }
+        return out;
     }
 
     static juce::File userTemplatesDirectory() {
@@ -80,6 +136,11 @@ public:
     }
 
 private:
+    static std::vector<ControllerTemplate>& mutableCache() {
+        static std::vector<ControllerTemplate> cached = build();
+        return cached;
+    }
+
     static bool parseOne(const juce::var& v, ControllerTemplate& t) {
         const auto* o = v.getDynamicObject();
         if (o == nullptr)

@@ -91,7 +91,6 @@ public:
   void showRenameDialog();
   void showLoadStripMenu();
   void showStripActionsMenu();
-  void showMp3TransportMenu();
   void showPluginConfigMenu(int chainIndex);
   juce::String getActiveNoteRangeString() const;
 
@@ -99,6 +98,13 @@ public:
       const juce::DragAndDropTarget::SourceDetails &details) override;
   void itemDropped(
       const juce::DragAndDropTarget::SourceDetails &details) override;
+
+  juce::Rectangle<int> getLayersStackBounds() const;
+  juce::Rectangle<int> getDynButtonBounds() const;
+  juce::Rectangle<int> getMp3ButtonBounds() const;
+  juce::Rectangle<int> getSamplerButtonBounds() const;
+  juce::Rectangle<int> getMidiModifierBounds() const;
+  juce::Rectangle<int> getAudioIoBounds() const;
 
 private:
   // Captures right-clicks on the three slot buttons to open the layer config.
@@ -164,21 +170,20 @@ private:
   juce::ComboBox outputSelector;
   juce::Label noteRangeLabel;
 
-  // Transport banner shown when this strip has MP3 tracks loaded.
+  // Clickable strip pill shown whenever MP3 tracks/playlists are loaded on
+  // this strip, so scrolling the mixer immediately reveals the MP3 strip and
+  // one click opens the MP3 player.
   class Mp3BadgeButton : public juce::Button {
   public:
     Mp3BadgeButton() : juce::Button("Mp3Badge") {
       setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
-    void setState(int numTracks, bool isNowPlaying, float pulse,
-                  Mp3PlayerProcessor::TransportFadeFeedback newFade) {
+    void setState(int numTracks, bool isNowPlaying, float pulse) {
       if (trackCount != numTracks || playing != isNowPlaying ||
-          std::abs(pulsePhase - pulse) > 0.02f ||
-          fade.phase != newFade.phase || fade.progress != newFade.progress) {
+          std::abs(pulsePhase - pulse) > 0.02f) {
         trackCount = numTracks;
         playing = isNowPlaying;
         pulsePhase = pulse;
-        fade = newFade;
         repaint();
       }
     }
@@ -200,17 +205,15 @@ private:
 
     std::function<void()> onRightClick;
 
-  private:
+private:
     int trackCount = 0;
     bool playing = false;
     bool compact = false;
     float pulsePhase = 0.0f;
-    Mp3PlayerProcessor::TransportFadeFeedback fade;
   };
 
   LEDIndicator midiLed{ThemeManager::get(Theme::Role::midiNote)};
   Mp3BadgeButton mp3BadgeBtn;
-  unsigned mp3LearnAttempt = 0;
 
   float curLeft = 0.0f;
   float curRight = 0.0f;

@@ -58,16 +58,26 @@ private:
 class Mp3PlayerProcessor : private juce::AsyncUpdater {
 public:
     enum class LoopMode { Off, RepeatTrack, RepeatAll };
-    enum class TransportFade { none, in, out };
-
-    struct TransportFadeFeedback {
-        TransportFade phase = TransportFade::none;
-        float progress = 0.0f;
-    };
 
     enum class SyncMode {
         CleanVinyl = 0, // High-order resampler (0 artifacts, pristine audio, vinyl/CDJ style)
         KeyLock = 1     // Time-stretch with pitch lock (WSOLA)
+    };
+
+    enum class PlayerMode {
+        DjBreak = 0,      // Dual-deck DJ & Break Music (crossfader, Auto-DJ, banks)
+        BackingTrack = 1  // Stage-safe Backing Track Engine (auto-stop, markers, split FOH/IEM, transpose, count-in)
+    };
+
+    enum class SplitRouting {
+        Stereo = 0,           // Standard stereo to strip (FOH + IEM per strip faders)
+        LeftFohRightIem = 1,  // Left -> FOH (dual-mono), Right -> IEM/Click only
+        RightFohLeftIem = 2   // Right -> FOH (dual-mono), Left -> IEM/Click only
+    };
+
+    struct SectionMarker {
+        juce::String name;
+        double timeSeconds = 0.0;
     };
 
     struct TrackInfo {
@@ -78,6 +88,7 @@ public:
         double firstBeatSeconds = 0.0;
         double cueInSeconds = 0.0;
         double cueOutSeconds = 0.0;
+        std::vector<SectionMarker> markers;
 
         double getEffectiveStart() const { return juce::jmax(0.0, cueInSeconds); }
         double getEffectiveEnd() const {
@@ -151,37 +162,32 @@ private:
             nextTrack(true);
         if (trackFinishPending.exchange(false, std::memory_order_acq_rel))
             onTrackFinished();
-        if (pauseNotificationPending.exchange(false))
+        if (pauseFadeCompletePending.exchange(false, std::memory_order_acq_rel)) {
+            deckA.transportSource.stop();
+            deckB.transportSource.stop();
+            pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+            if (stopRewindPending.exchange(false, std::memory_order_acq_rel)) {
+                double resetPos = deckA.trackInfo.cueInSeconds > 0.0 ? deckA.trackInfo.cueInSeconds : 0.0;
+                deckA.transportSource.setPosition(resetPos);
+            }
             notifyTrackChanged();
-        if (midiTransportPending.exchange(false))
-            toggleTransport();
-    }
-
-    void clearTransportFade() {
-        juce::SpinLock::ScopedLockType lock(audioLock);
-        fadeRemaining = 0;
-        transportFade.store({});
-        pausedDeck = -1;
-    }
-
-    // Called with audioLock held. The deck flags stop rendering at the exact
-    // pause position without calling AudioTransportSource::stop on the RT thread.
-    void finishPause() {
-        const bool wasPlayingA = deckA.isPlaying.exchange(false);
-        const bool wasPlayingB = deckB.isPlaying.exchange(false);
-        pausedDeck = wasPlayingA && wasPlayingB ? activeDeckIndex.load()
-                   : wasPlayingA ? 0 : wasPlayingB ? 1 : -1;
-        isCrossfading.store(false);
-        playing.store(false);
-    }
-
-    // Called with audioLock held.
-    void beginTransportFade(TransportFade phase) {
-        const auto seconds = crossfadeDurationSec.load();
-        fadeLength = seconds > 0.05f ? juce::roundToInt(seconds * currentSampleRate) : 0;
-        fadeRemaining = fadeLength;
-        transportFade.store(fadeLength > 0 ? TransportFadeFeedback{phase, 0.0f}
-                                           : TransportFadeFeedback{});
+        }
+        if (countInStartPending.exchange(false, std::memory_order_acq_rel)) {
+            if (deckA.isLoaded.load()) {
+                deckA.transportSource.start();
+                deckA.isPlaying.store(true);
+                playing.store(true);
+                notifyPlayStarted();
+                notifyTrackChanged();
+            }
+        }
+        if (pendingSeekFlag.exchange(false, std::memory_order_acq_rel)) {
+            double seekSec = pendingSeekSeconds.load(std::memory_order_relaxed);
+            if (deckA.isLoaded.load()) {
+                deckA.transportSource.setPosition(juce::jmax(0.0, seekSec));
+                notifyTrackChanged();
+            }
+        }
     }
 
     void notifyPlayStarted() {
@@ -218,6 +224,7 @@ public:
         std::atomic<bool> isPlaying{false};
         std::atomic<float> gain{0.0f};
         std::atomic<float> tempoRatio{1.0f};
+        std::atomic<int> pitchSemitones{0};
 
         double sourceSampleRate = 44100.0;
         double currentHostSampleRate = 44100.0;
@@ -270,8 +277,17 @@ public:
             }
 
             float userRatio = tempoRatio.load();
+            int st = pitchSemitones.load(std::memory_order_relaxed);
 
-            if (useKeyLock && std::abs(userRatio - 1.0f) > 0.002f) {
+            if (st != 0) {
+                float pitchFactor = std::pow(2.0f, (float)st / 12.0f);
+                rawBuffer.clear();
+                juce::AudioSourceChannelInfo info(&rawBuffer, 0, numSamples);
+                transportSource.getNextAudioBlock(info);
+
+                buffer.clear();
+                timeStretcher.processWithPitch(rawBuffer, buffer, numSamples, pitchFactor);
+            } else if (useKeyLock && std::abs(userRatio - 1.0f) > 0.002f) {
                 // Key-Lock Mode: AudioTransportSource resamples source to host DAC rate -> WSOLA stretches tempo without pitch shift
                 rawBuffer.clear();
                 juce::AudioSourceChannelInfo info(&rawBuffer, 0, numSamples);
@@ -298,6 +314,9 @@ public:
         deckB.prepare(currentSampleRate, allocSize);
         mixBuffer.setSize(2, allocSize, false, false, true);
         mixBuffer.clear();
+        iemSplitBuffer.setSize(2, allocSize, false, false, true);
+        iemSplitBuffer.clear();
+        hasIemSplitAudio.store(false, std::memory_order_relaxed);
 
         levelerL.prepare(currentSampleRate);
         levelerR.prepare(currentSampleRate);
@@ -309,22 +328,71 @@ public:
 
     void processBlock(juce::AudioBuffer<float>& outBuffer) {
         if (!kMp3DecksEnabled) return;
-        if (!playing.load() || isShuttingDown.load()) return;
+        hasIemSplitAudio.store(false, std::memory_order_relaxed);
+        if (isShuttingDown.load()) return;
 
         int numSamples = outBuffer.getNumSamples();
         int numChannels = outBuffer.getNumChannels();
         int capSamples = mixBuffer.getNumSamples();
         if (capSamples < numSamples) numSamples = capSamples;
 
+        // Sample-accurate Backing Track Count-In (routed strictly to iemSplitBuffer -> IEM bus)
+        if (countInActive.load(std::memory_order_acquire)) {
+            iemSplitBuffer.clear(0, numSamples);
+            double sr = currentSampleRate > 8000.0 ? currentSampleRate : 44100.0;
+            float bpm = countInBpm.load(std::memory_order_relaxed);
+            if (bpm < 30.0f || bpm > 260.0f) bpm = 120.0f;
+            int samplesPerBeat = juce::jmax(64, (int)std::lround(sr * 60.0 / (double)bpm));
+            const float decay = std::exp(-1.0f / (0.015f * (float)sr));
+
+            float* iL = iemSplitBuffer.getWritePointer(0);
+            float* iR = iemSplitBuffer.getNumChannels() > 1 ? iemSplitBuffer.getWritePointer(1) : nullptr;
+            bool finishedNow = false;
+
+            for (int i = 0; i < numSamples; ++i) {
+                if (countInSamplesRemaining <= 0) {
+                    finishedNow = true;
+                    break;
+                }
+                if (countInSampleInBeat == 0) {
+                    countInEnv = (countInBeatIndex % 4 == 0) ? 1.0f : 0.65f;
+                    countInPhase = 0.0f;
+                }
+                float freq = (countInBeatIndex % 4 == 0) ? 1320.0f : 880.0f;
+                countInPhase += freq / (float)sr;
+                if (countInPhase >= 1.0f) countInPhase -= 1.0f;
+                float tick = std::sin(countInPhase * juce::MathConstants<float>::twoPi) * countInEnv * 0.40f;
+                countInEnv *= decay;
+
+                iL[i] += tick;
+                if (iR != nullptr) iR[i] += tick;
+
+                countInSampleInBeat++;
+                if (countInSampleInBeat >= samplesPerBeat) {
+                    countInSampleInBeat = 0;
+                    countInBeatIndex++;
+                }
+                countInSamplesRemaining--;
+                if (countInSamplesRemaining <= 0) {
+                    finishedNow = true;
+                    break;
+                }
+            }
+            hasIemSplitAudio.store(true, std::memory_order_release);
+            if (finishedNow) {
+                countInActive.store(false, std::memory_order_release);
+                countInStartPending.store(true, std::memory_order_release);
+                triggerAsyncUpdate();
+            }
+            if (!playing.load()) return;
+        }
+
+        if (!playing.load()) return;
+
         mixBuffer.clear();
 
         juce::SpinLock::ScopedTryLockType lock(audioLock);
-        if (!lock.isLocked() || !playing.load()) return;
-
-        const auto fadePhase = transportFade.load().phase;
-        const bool fadingOut = fadePhase == TransportFade::out;
-        if (fadingOut)
-            numSamples = juce::jmin(numSamples, fadeRemaining);
+        if (!lock.isLocked()) return;
 
         // Process active crossfade progression
         float xfadeDuration = crossfadeDurationSec.load();
@@ -356,7 +424,7 @@ public:
         const float* deckBR = deckB.buffer.getNumChannels() > 1 ? deckB.buffer.getReadPointer(1) : nullptr;
 
         for (int i = 0; i < numSamples; ++i) {
-            if (!fadingOut && isCrossfading.load()) {
+            if (isCrossfading.load()) {
                 float curProg = crossfadeProgress.load();
                 int targetDeck = activeDeckIndex.load();
                 if (targetDeck == 1) {
@@ -430,22 +498,55 @@ public:
             }
         }
 
-        const float masterGain = gain.load();
-        if (fadeRemaining > 0) {
-            const int fadeSamples = juce::jmin(numSamples, fadeRemaining);
-            const float start = 1.0f - static_cast<float>(fadeRemaining) / fadeLength;
-            fadeRemaining -= fadeSamples;
-            const float end = 1.0f - static_cast<float>(fadeRemaining) / fadeLength;
-            mixBuffer.applyGainRamp(0, fadeSamples,
-                                    masterGain * (fadingOut ? 1.0f - start : start),
-                                    masterGain * (fadingOut ? 1.0f - end : end));
-            mixBuffer.applyGain(fadeSamples, numSamples - fadeSamples, masterGain);
-            if (fadeRemaining > 0)
-                transportFade.store({fadePhase, end});
-            else if (!fadingOut)
-                transportFade.store({});
-        } else {
-            mixBuffer.applyGain(0, numSamples, masterGain);
+        // Master Gain Scaling
+        float g = gain.load();
+        mixBuffer.applyGain(0, numSamples, g);
+
+        // Optional pause/stop fade-out
+        if (pauseFadeActive.load(std::memory_order_acquire)) {
+            float fg = pauseFadeGain.load(std::memory_order_relaxed);
+            const float fadeDur = stopFadeQuick.load(std::memory_order_relaxed) ? 0.25f : xfadeDuration;
+            const float fadeStep = (fadeDur > 0.05f && currentSampleRate > 0.0)
+                ? (float)(1.0 / (fadeDur * currentSampleRate)) : 1.0f;
+            float* chL = mixBuffer.getWritePointer(0);
+            float* chR = mixBuffer.getNumChannels() > 1 ? mixBuffer.getWritePointer(1) : nullptr;
+            bool finishedFade = false;
+            for (int i = 0; i < numSamples; ++i) {
+                fg = juce::jmax(0.0f, fg - fadeStep);
+                chL[i] *= fg;
+                if (chR != nullptr) chR[i] *= fg;
+                if (fg <= 0.0f && !finishedFade) {
+                    finishedFade = true;
+                }
+            }
+            pauseFadeGain.store(fg, std::memory_order_relaxed);
+            if (finishedFade) {
+                pauseFadeActive.store(false, std::memory_order_release);
+                stopFadeQuick.store(false, std::memory_order_relaxed);
+                deckA.isPlaying.store(false);
+                deckB.isPlaying.store(false);
+                playing.store(false);
+                pauseFadeCompletePending.store(true, std::memory_order_release);
+                triggerAsyncUpdate();
+            }
+        }
+
+        // Split-Stereo Routing (Track -> FOH, Click/Cue -> IEM only)
+        const SplitRouting split = splitRouting.load(std::memory_order_relaxed);
+        if (split != SplitRouting::Stereo && mixBuffer.getNumChannels() >= 2) {
+            float* chL = mixBuffer.getWritePointer(0);
+            float* chR = mixBuffer.getWritePointer(1);
+            float* iemL = iemSplitBuffer.getWritePointer(0);
+            float* iemR = iemSplitBuffer.getNumChannels() > 1 ? iemSplitBuffer.getWritePointer(1) : nullptr;
+            for (int i = 0; i < numSamples; ++i) {
+                float fohSample = (split == SplitRouting::LeftFohRightIem) ? chL[i] : chR[i];
+                float iemSample = (split == SplitRouting::LeftFohRightIem) ? chR[i] : chL[i];
+                chL[i] = fohSample;
+                chR[i] = fohSample;
+                iemL[i] += iemSample;
+                if (iemR != nullptr) iemR[i] += iemSample;
+            }
+            hasIemSplitAudio.store(true, std::memory_order_release);
         }
 
         // Sum directly into target outBuffer
@@ -454,22 +555,53 @@ public:
             outBuffer.addFrom(ch, 0, mixBuffer, srcCh, 0, numSamples);
         }
 
-        if (fadingOut) {
-            if (fadeRemaining == 0) {
-                finishPause();
-                transportFade.store({});
-                pauseNotificationPending.store(true);
-                triggerAsyncUpdate();
-            }
-            return;
-        }
-
-        // Auto-DJ Detection (Check if active song is near completion and crossfade to next track)
+        // Auto-DJ / Backing Track Section Loop & Marker Quantize Detection
         int activeIdx = activeDeckIndex.load();
         Deck& curDeck = (activeIdx == 0) ? deckA : deckB;
-        if (curDeck.isPlaying.load() && !isCrossfading.load() && fadeRemaining == 0) {
+        if (curDeck.isPlaying.load() && !isCrossfading.load() &&
+            !pauseFadeActive.load(std::memory_order_acquire)) {
             double curPos = curDeck.transportSource.getCurrentPosition();
             double curLen = curDeck.transportSource.getLengthInSeconds();
+            const bool isBacking = (playerMode.load(std::memory_order_relaxed) == PlayerMode::BackingTrack);
+
+            if (isBacking && activeIdx == 0 && !curDeck.trackInfo.markers.empty()) {
+                // 1. Check quantized jump to queued marker
+                int qIdx = queuedMarkerIndex.load(std::memory_order_acquire);
+                if (qIdx >= 0 && qIdx < (int)curDeck.trackInfo.markers.size()) {
+                    bool doJumpNow = !quantizeMarkers.load(std::memory_order_relaxed);
+                    if (!doJumpNow && curDeck.trackInfo.bpm >= 40.0f) {
+                        double beatDur = 60.0 / (double)curDeck.trackInfo.bpm;
+                        double barDur = beatDur * 4.0;
+                        double rel = curPos - curDeck.trackInfo.firstBeatSeconds;
+                        double phase = std::fmod(juce::jmax(0.0, rel), barDur);
+                        double blockSec = (double)numSamples / (currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
+                        if (phase <= blockSec * 1.5 || (barDur - phase) <= blockSec * 1.5)
+                            doJumpNow = true;
+                    } else if (!doJumpNow) {
+                        doJumpNow = true;
+                    }
+                    if (doJumpNow) {
+                        queuedMarkerIndex.store(-1, std::memory_order_release);
+                        pendingSeekSeconds.store(curDeck.trackInfo.markers[(size_t)qIdx].timeSeconds, std::memory_order_relaxed);
+                        pendingSeekFlag.store(true, std::memory_order_release);
+                        triggerAsyncUpdate();
+                    }
+                }
+
+                // 2. Check active section loop
+                int lIdx = loopSectionIndex.load(std::memory_order_acquire);
+                if (lIdx >= 0 && lIdx < (int)curDeck.trackInfo.markers.size() && !pendingSeekFlag.load(std::memory_order_relaxed)) {
+                    double secStart = curDeck.trackInfo.markers[(size_t)lIdx].timeSeconds;
+                    double secEnd = (lIdx + 1 < (int)curDeck.trackInfo.markers.size())
+                        ? curDeck.trackInfo.markers[(size_t)(lIdx + 1)].timeSeconds
+                        : ((curDeck.trackInfo.cueOutSeconds > secStart) ? curDeck.trackInfo.cueOutSeconds : curLen);
+                    if (secEnd > secStart + 0.1 && curPos >= secEnd - 0.03) {
+                        pendingSeekSeconds.store(secStart, std::memory_order_relaxed);
+                        pendingSeekFlag.store(true, std::memory_order_release);
+                        triggerAsyncUpdate();
+                    }
+                }
+            }
 
             double effectiveEnd = curLen;
             if (curDeck.trackInfo.cueOutSeconds > curDeck.trackInfo.cueInSeconds && curDeck.trackInfo.cueOutSeconds < curLen) {
@@ -479,7 +611,7 @@ public:
             if (curLen > 5.0) {
                 double remaining = effectiveEnd - curPos;
                 float xfadeSec = crossfadeDurationSec.load();
-                if (autoDjEnabled.load() && remaining <= (double)xfadeSec && remaining > 0.1) {
+                if (!isBacking && autoDjEnabled.load() && remaining <= (double)xfadeSec && remaining > 0.1) {
                     // One-shot latch prevents queueing hundreds of full-track decodes while message thread loads next song
                     if (!autoDjAdvanceLatched.exchange(true, std::memory_order_acq_rel)) {
                         autoDjAdvancePending.store(true, std::memory_order_release);
@@ -495,37 +627,31 @@ public:
         }
     }
 
+    // Copies any split-stereo Click/Cue or Count-In audio strictly into the IEM bus (never FOH).
+    void copySplitIemTo(juce::AudioBuffer<float>& iemBus, int numSamples) const noexcept {
+        if (!hasIemSplitAudio.load(std::memory_order_acquire) || numSamples <= 0)
+            return;
+        const int n = juce::jmin(numSamples, iemSplitBuffer.getNumSamples(), iemBus.getNumSamples());
+        const int chans = juce::jmin(iemBus.getNumChannels(), iemSplitBuffer.getNumChannels());
+        const float g = gain.load(std::memory_order_relaxed);
+        for (int ch = 0; ch < chans; ++ch) {
+            iemBus.addFrom(ch, 0, iemSplitBuffer, ch, 0, n, g);
+        }
+    }
+
     // --- Dual-Deck Playback & Crossfading Actions ---
     void play() {
-        {
-            juce::SpinLock::ScopedLockType lock(audioLock);
-            if (transportFade.load().phase != TransportFade::none)
-                return;
-            if (pausedDeck >= 0) {
-                auto& target = pausedDeck == 0 ? deckA : deckB;
-                if (target.isLoaded.load()) {
-                    activeDeckIndex.store(pausedDeck);
-                    crossfadeProgress.store(static_cast<float>(pausedDeck));
-                    manualCrossfadePos.store(-1.0f);
-                    beginTransportFade(TransportFade::in);
-                }
-                pausedDeck = -1;
-            }
-        }
+        pauseFadeActive.store(false, std::memory_order_release);
+        pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+        pauseFadeCompletePending.store(false, std::memory_order_release);
         if (!deckA.isLoaded.load() && !deckB.isLoaded.load()) {
-            playTrack(0, true);
-            if (playing.load() && hasLoadedTrack())
-                notifyPlayStarted();
+            if (!playlist.empty()) {
+                playTrack(0, true);
+            }
             return;
         }
 
         int activeIdx = activeDeckIndex.load();
-        if (!isDeckLoaded(activeIdx)) {
-            activeIdx = 1 - activeIdx;
-            activeDeckIndex.store(activeIdx);
-            crossfadeProgress.store(static_cast<float>(activeIdx));
-            manualCrossfadePos.store(-1.0f);
-        }
         Deck& curDeck = (activeIdx == 0) ? deckA : deckB;
 
         if (curDeck.isLoaded.load()) {
@@ -536,6 +662,23 @@ public:
             if (curDeck.transportSource.hasStreamFinished()) {
                 curDeck.transportSource.setPosition(curDeck.trackInfo.cueInSeconds > 0.0 ? curDeck.trackInfo.cueInSeconds : 0.0);
             }
+            const bool isBacking = (playerMode.load(std::memory_order_relaxed) == PlayerMode::BackingTrack);
+            const int ciBars = countInBars.load(std::memory_order_relaxed);
+            if (isBacking && activeIdx == 0 && ciBars > 0 && !curDeck.isPlaying.load()) {
+                double sr = currentSampleRate > 8000.0 ? currentSampleRate : 44100.0;
+                float bpm = curDeck.trackInfo.bpm >= 40.0f ? curDeck.trackInfo.bpm : 120.0f;
+                int samplesPerBeat = juce::jmax(64, (int)std::lround(sr * 60.0 / (double)bpm));
+                countInBpm.store(bpm, std::memory_order_relaxed);
+                countInSampleInBeat = 0;
+                countInBeatIndex = 0;
+                countInEnv = 0.0f;
+                countInPhase = 0.0f;
+                countInSamplesRemaining = samplesPerBeat * 4 * ciBars;
+                countInStartPending.store(false, std::memory_order_release);
+                countInActive.store(true, std::memory_order_release);
+                notifyTrackChanged();
+                return;
+            }
             curDeck.transportSource.start();
             curDeck.isPlaying.store(true);
             playing.store(true);
@@ -545,73 +688,94 @@ public:
     }
 
     void pause() {
-        {
-            juce::SpinLock::ScopedLockType lock(audioLock);
-            if (!playing.load())
-                return;
-            fadeRemaining = 0;
-            finishPause();
-            transportFade.store({});
-        }
+        countInActive.store(false, std::memory_order_release);
+        countInStartPending.store(false, std::memory_order_release);
+        pauseFadeActive.store(false, std::memory_order_release);
+        stopFadeQuick.store(false, std::memory_order_relaxed);
+        pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+        pauseFadeCompletePending.store(false, std::memory_order_release);
+        deckA.transportSource.stop();
+        deckB.transportSource.stop();
+        deckA.isPlaying.store(false);
+        deckB.isPlaying.store(false);
+        playing.store(false);
         notifyTrackChanged();
     }
 
-    // Fade the audible mix, freeze both decks, and remember the resume target.
-    void pauseWithFadeOut() {
-        {
-            juce::SpinLock::ScopedLockType lock(audioLock);
-            if (!playing.load() || transportFade.load().phase != TransportFade::none)
-                return;
-            beginTransportFade(TransportFade::out);
-            if (fadeRemaining == 0)
-                finishPause();
-        }
-        notifyTrackChanged();
-    }
-
-    TransportFadeFeedback getTransportFadeFeedback() const noexcept {
-        return transportFade.load();
-    }
-
-    void toggleTransport() {
-        if (getTransportFadeFeedback().phase != TransportFade::none)
-            return;
-        if (isPlaying())
-            pauseWithFadeOut();
-        else if (hasAnyTracks())
+    void togglePlayPause() {
+        if (playing.load() || countInActive.load(std::memory_order_acquire))
+            pause();
+        else
             play();
     }
 
-    static int encodeMidiTransportBinding(int channel, int cc) noexcept {
-        return (channel - 1) * 128 + cc;
-    }
-
-    int getMidiTransportBinding() const noexcept { return midiTransportBinding.load(); }
-    void setMidiTransportBinding(int binding) noexcept {
-        midiTransportPending.store(false);
-        midiTransportBinding.store(binding >= 0 && binding < 16 * 128 ? binding : -1);
-    }
-
-    bool handleMidiTransportCc(int channel, int cc, bool press) {
-        if (midiTransportBinding.load() != encodeMidiTransportBinding(channel, cc))
-            return false;
-        if (press && getTransportFadeFeedback().phase == TransportFade::none) {
-            midiTransportPending.store(true);
-            triggerAsyncUpdate();
+    void stopWithFadeOut() {
+        countInActive.store(false, std::memory_order_release);
+        countInStartPending.store(false, std::memory_order_release);
+        if (!playing.load() || currentSampleRate <= 0.0) {
+            stopAndRewind();
+            return;
         }
-        return true;
+        pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+        stopFadeQuick.store(true, std::memory_order_relaxed);
+        stopRewindPending.store(true, std::memory_order_release);
+        pauseFadeCompletePending.store(false, std::memory_order_release);
+        pauseFadeActive.store(true, std::memory_order_release);
+        notifyTrackChanged();
+    }
+
+    void stopAndRewind() {
+        countInActive.store(false, std::memory_order_release);
+        countInStartPending.store(false, std::memory_order_release);
+        pauseFadeActive.store(false, std::memory_order_release);
+        stopFadeQuick.store(false, std::memory_order_relaxed);
+        pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+        pauseFadeCompletePending.store(false, std::memory_order_release);
+        deckA.transportSource.stop();
+        deckB.transportSource.stop();
+        deckA.isPlaying.store(false);
+        deckB.isPlaying.store(false);
+        playing.store(false);
+        if (deckA.isLoaded.load()) {
+            double resetPos = deckA.trackInfo.cueInSeconds > 0.0 ? deckA.trackInfo.cueInSeconds : 0.0;
+            deckA.transportSource.setPosition(resetPos);
+        }
+        notifyTrackChanged();
+    }
+
+    // Fade out over the current Xfade duration, then pause at the position
+    // reached at the end of the fade. Xfade Cut (<= 0.05s) pauses immediately.
+    void pauseWithFadeOut() {
+        if (!playing.load())
+            return;
+        const float xfadeDuration = crossfadeDurationSec.load();
+        if (xfadeDuration <= 0.05f || currentSampleRate <= 0.0) {
+            pause();
+            return;
+        }
+        if (!pauseFadeActive.load(std::memory_order_acquire)) {
+            pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+            pauseFadeCompletePending.store(false, std::memory_order_release);
+            pauseFadeActive.store(true, std::memory_order_release);
+            notifyTrackChanged();
+        }
+    }
+
+    bool isFadingOutToPause() const {
+        return pauseFadeActive.load(std::memory_order_acquire);
     }
 
     void stop() {
-        playing.store(false);
-        midiTransportPending.store(false);
-        clearTransportFade();
+        pauseFadeActive.store(false, std::memory_order_release);
+        pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+        pauseFadeCompletePending.store(false, std::memory_order_release);
         autoDjAdvanceLatched.store(false, std::memory_order_release);
         autoDjAdvancePending.store(false, std::memory_order_release);
         trackFinishLatched.store(false, std::memory_order_release);
         trackFinishPending.store(false, std::memory_order_release);
         stopDeckInternal(0);
         stopDeckInternal(1);
+        playing.store(false);
         notifyTrackChanged();
     }
 
@@ -619,7 +783,9 @@ public:
         juce::ScopedLock sl(playlistLock);
         if (index < 0 || index >= (int)playlist.size()) return;
 
-        clearTransportFade();
+        pauseFadeActive.store(false, std::memory_order_release);
+        pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+        pauseFadeCompletePending.store(false, std::memory_order_release);
         autoDjAdvanceLatched.store(false, std::memory_order_release);
         autoDjAdvancePending.store(false, std::memory_order_release);
         trackFinishLatched.store(false, std::memory_order_release);
@@ -859,7 +1025,6 @@ public:
     }
 
     void playDeck(int deckId) {
-        clearTransportFade();
         Deck& d = (deckId == 0) ? deckA : deckB;
         if (d.isLoaded.load()) {
             autoDjAdvanceLatched.store(false, std::memory_order_release);
@@ -879,7 +1044,6 @@ public:
     }
 
     void pauseDeck(int deckId) {
-        clearTransportFade();
         Deck& d = (deckId == 0) ? deckA : deckB;
         d.transportSource.stop();
         d.isPlaying.store(false);
@@ -890,7 +1054,6 @@ public:
     }
 
     void stopDeck(int deckId) {
-        clearTransportFade();
         stopDeckInternal(deckId);
         if (!deckA.isPlaying.load() && !deckB.isPlaying.load()) {
             playing.store(false);
@@ -1017,7 +1180,9 @@ public:
         Deck& target = (targetDeckId == 0) ? deckA : deckB;
         if (!target.isLoaded.load()) return;
 
-        clearTransportFade();
+        pauseFadeActive.store(false, std::memory_order_release);
+        pauseFadeGain.store(1.0f, std::memory_order_relaxed);
+        pauseFadeCompletePending.store(false, std::memory_order_release);
 
         // Auto Beat-Sync if enabled
         if (beatSyncEnabled.load()) {
@@ -2031,8 +2196,137 @@ private:
         });
     }
 
+public:
+    // --- Backing Track Engine API ---
+    void setPlayerMode(PlayerMode m) {
+        playerMode.store(m, std::memory_order_relaxed);
+        if (m == PlayerMode::BackingTrack) {
+            activeDeckIndex.store(0);
+            crossfadeProgress.store(0.0f);
+            isCrossfading.store(false);
+        }
+        notifyTrackChanged();
+    }
+    PlayerMode getPlayerMode() const { return playerMode.load(std::memory_order_relaxed); }
+
+    bool hasBackingTrackForMidi() const {
+        return getPlayerMode() == PlayerMode::BackingTrack && isDeckLoaded(0);
+    }
+
+    bool isBackingTrackFadePending() const {
+        return isFadingOutToPause() || pauseFadeCompletePending.load(std::memory_order_acquire);
+    }
+
+    void setSplitRouting(SplitRouting r) {
+        splitRouting.store(r, std::memory_order_relaxed);
+        notifyTrackChanged();
+    }
+    SplitRouting getSplitRouting() const { return splitRouting.load(std::memory_order_relaxed); }
+
+    void setPitchSemitones(int st) {
+        int clamped = juce::jlimit(-6, 6, st);
+        pitchSemitones.store(clamped, std::memory_order_relaxed);
+        deckA.pitchSemitones.store(clamped, std::memory_order_relaxed);
+        deckB.pitchSemitones.store(clamped, std::memory_order_relaxed);
+        notifyTrackChanged();
+    }
+    int getPitchSemitones() const { return pitchSemitones.load(std::memory_order_relaxed); }
+
+    void setCountInBars(int bars) {
+        countInBars.store(juce::jlimit(0, 2, bars), std::memory_order_relaxed);
+        notifyTrackChanged();
+    }
+    int getCountInBars() const { return countInBars.load(std::memory_order_relaxed); }
+    bool isCountingIn() const { return countInActive.load(std::memory_order_acquire); }
+
+    void setQuantizeMarkers(bool q) { quantizeMarkers.store(q, std::memory_order_relaxed); }
+    bool isQuantizeMarkers() const { return quantizeMarkers.load(std::memory_order_relaxed); }
+
+    void setBoundTrackPath(const juce::String& p) { boundTrackPath = p; }
+    juce::String getBoundTrackPath() const { return boundTrackPath; }
+
+    std::vector<SectionMarker> getSectionMarkers() const {
+        juce::SpinLock::ScopedLockType al(audioLock);
+        return deckA.trackInfo.markers;
+    }
+
+    void setSectionMarkers(const std::vector<SectionMarker>& newMarkers) {
+        {
+            juce::SpinLock::ScopedLockType al(audioLock);
+            deckA.trackInfo.markers = newMarkers;
+            std::sort(deckA.trackInfo.markers.begin(), deckA.trackInfo.markers.end(),
+                      [](const SectionMarker& a, const SectionMarker& b) { return a.timeSeconds < b.timeSeconds; });
+        }
+        loopSectionIndex.store(-1, std::memory_order_release);
+        queuedMarkerIndex.store(-1, std::memory_order_release);
+        notifyTrackChanged();
+    }
+
+    void addSectionMarkerAtPlayhead(const juce::String& name) {
+        double pos = deckA.isLoaded.load() ? deckA.transportSource.getCurrentPosition() : 0.0;
+        {
+            juce::SpinLock::ScopedLockType al(audioLock);
+            SectionMarker m;
+            m.name = name.isNotEmpty() ? name : ("Marker " + juce::String((int)deckA.trackInfo.markers.size() + 1));
+            m.timeSeconds = juce::jmax(0.0, pos);
+            deckA.trackInfo.markers.push_back(m);
+            std::sort(deckA.trackInfo.markers.begin(), deckA.trackInfo.markers.end(),
+                      [](const SectionMarker& a, const SectionMarker& b) { return a.timeSeconds < b.timeSeconds; });
+        }
+        notifyTrackChanged();
+    }
+
+    void removeSectionMarker(int idx) {
+        {
+            juce::SpinLock::ScopedLockType al(audioLock);
+            if (idx >= 0 && idx < (int)deckA.trackInfo.markers.size())
+                deckA.trackInfo.markers.erase(deckA.trackInfo.markers.begin() + idx);
+        }
+        if (loopSectionIndex.load() == idx) loopSectionIndex.store(-1);
+        if (queuedMarkerIndex.load() == idx) queuedMarkerIndex.store(-1);
+        notifyTrackChanged();
+    }
+
+    void jumpToMarker(int idx) {
+        if (!deckA.isLoaded.load()) return;
+        if (idx < 0 || idx >= (int)deckA.trackInfo.markers.size()) return;
+        if (deckA.isPlaying.load() && quantizeMarkers.load(std::memory_order_relaxed) && deckA.trackInfo.bpm >= 40.0f) {
+            queuedMarkerIndex.store(idx, std::memory_order_release);
+        } else {
+            double t = deckA.trackInfo.markers[(size_t)idx].timeSeconds;
+            deckA.transportSource.setPosition(juce::jmax(0.0, t));
+            queuedMarkerIndex.store(-1, std::memory_order_release);
+        }
+        notifyTrackChanged();
+    }
+
+    void setLoopSection(int idx) {
+        if (idx < 0 || idx >= (int)deckA.trackInfo.markers.size() || loopSectionIndex.load() == idx)
+            loopSectionIndex.store(-1, std::memory_order_release);
+        else
+            loopSectionIndex.store(idx, std::memory_order_release);
+        notifyTrackChanged();
+    }
+    int getLoopSectionIndex() const { return loopSectionIndex.load(std::memory_order_acquire); }
+    int getQueuedMarkerIndex() const { return queuedMarkerIndex.load(std::memory_order_acquire); }
+
+private:
     void onTrackFinished() {
         if (isShuttingDown.load()) return;
+        if (playerMode.load(std::memory_order_relaxed) == PlayerMode::BackingTrack) {
+            if (loopMode == LoopMode::RepeatTrack) {
+                double startPos = deckA.trackInfo.cueInSeconds > 0.0 ? deckA.trackInfo.cueInSeconds : 0.0;
+                deckA.transportSource.setPosition(startPos);
+                deckA.transportSource.start();
+                deckA.isPlaying.store(true);
+                playing.store(true);
+                trackFinishLatched.store(false, std::memory_order_release);
+            } else {
+                // Stage-safe Auto-Stop: stop cleanly and rewind to Cue-In, never auto-advance!
+                stopAndRewind();
+            }
+            return;
+        }
         if (loopMode == LoopMode::RepeatTrack && currentTrackIndex >= 0) {
             playTrack(currentTrackIndex, true);
         } else {
@@ -2047,6 +2341,8 @@ private:
     Deck deckA{0};
     Deck deckB{1};
     juce::AudioBuffer<float> mixBuffer;
+    juce::AudioBuffer<float> iemSplitBuffer;
+    std::atomic<bool> hasIemSplitAudio{false};
     juce::SpinLock audioLock;
 
     FanfareDSP::SimpleComp levelerL, levelerR;
@@ -2059,13 +2355,31 @@ private:
     std::atomic<bool> trackFinishPending{false};
     juce::ListenerList<Listener> listeners;
     std::atomic<bool> playing{false};
-    std::atomic<TransportFadeFeedback> transportFade{};
-    std::atomic<bool> pauseNotificationPending{false};
-    std::atomic<bool> midiTransportPending{false};
-    std::atomic<int> midiTransportBinding{-1};
-    int fadeRemaining = 0; // Guarded by audioLock.
-    int fadeLength = 0;
-    int pausedDeck = -1;
+    std::atomic<bool> pauseFadeActive{false};
+    std::atomic<bool> stopFadeQuick{false};
+    std::atomic<bool> stopRewindPending{false};
+    std::atomic<float> pauseFadeGain{1.0f};
+    std::atomic<bool> pauseFadeCompletePending{false};
+
+    // Backing Track Engine state
+    std::atomic<PlayerMode> playerMode{PlayerMode::DjBreak};
+    std::atomic<SplitRouting> splitRouting{SplitRouting::Stereo};
+    std::atomic<int> pitchSemitones{0};
+    std::atomic<int> countInBars{0};
+    std::atomic<bool> quantizeMarkers{true};
+    std::atomic<int> loopSectionIndex{-1};
+    std::atomic<int> queuedMarkerIndex{-1};
+    std::atomic<bool> pendingSeekFlag{false};
+    std::atomic<double> pendingSeekSeconds{0.0};
+    std::atomic<bool> countInActive{false};
+    std::atomic<bool> countInStartPending{false};
+    std::atomic<float> countInBpm{120.0f};
+    int countInSamplesRemaining = 0;
+    int countInSampleInBeat = 0;
+    int countInBeatIndex = 0;
+    float countInEnv = 0.0f;
+    float countInPhase = 0.0f;
+    juce::String boundTrackPath;
     std::atomic<bool> isShuttingDown{false};
     std::atomic<bool> deckAStopPending{false};
     std::atomic<bool> deckBStopPending{false};
