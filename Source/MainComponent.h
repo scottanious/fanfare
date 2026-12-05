@@ -654,12 +654,15 @@ private:
 
     // CC Learn takes precedence over live setup triggers so wiggling an already-bound
     // controller knob while armed learns the CC instead of switching songs.
+    bool backingTransportPress = false;
     if (msg.isController()) {
       int ccNum = msg.getControllerNumber();
       int ccVal = msg.getControllerValue();
       int channel = msg.getChannel();
 
-      if (Fanfare::MidiLearnBus::getInstance().handleMidiCC(ccNum, ccVal, channel)) {
+      auto &learn = Fanfare::MidiLearnBus::getInstance();
+      backingTransportPress = learn.trackTransportPress(ccNum, ccVal, channel);
+      if (learn.handleMidiCC(ccNum, ccVal, channel)) {
         return; // Intercepted by learn mode
       }
     }
@@ -749,7 +752,26 @@ private:
       }
       auto setupFile = value > 64 ? triggers.findSetupForTrigger(false, ccNum, channel)
                                   : juce::String{};
-      if (setupFile.isNotEmpty() && setupFile != SetupMidiTriggers::kClickToggleKey) {
+      if (auto binding = SetupMidiTriggers::parseBackingTrigger(setupFile)) {
+        if (binding->slotIndex < engine.getNumSlots() &&
+            engine.getSlot(binding->slotIndex)->getMp3Player().hasBackingTrackForMidi()) {
+          if (backingTransportPress) {
+            juce::Component::SafePointer<MainComponent> safeThis(this);
+            juce::MessageManager::callAsync([safeThis, binding = *binding]() {
+              if (safeThis == nullptr)
+                return;
+              auto &player = safeThis->engine.getSlot(binding.slotIndex)->getMp3Player();
+              if (!player.hasBackingTrackForMidi() || player.isBackingTrackFadePending())
+                return;
+              if (binding.action == SetupMidiTriggers::BackingAction::fadeStop)
+                player.stopWithFadeOut();
+              else
+                player.togglePlayPause();
+            });
+          }
+          return;
+        }
+      } else if (setupFile.isNotEmpty() && setupFile != SetupMidiTriggers::kClickToggleKey) {
         juce::Component::SafePointer<MainComponent> safeThis(this);
         if (setupFile == SetupMidiTriggers::kPdfNextPageKey) {
           juce::MessageManager::callAsync([safeThis]() {
