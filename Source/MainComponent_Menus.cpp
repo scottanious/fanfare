@@ -1128,6 +1128,7 @@ void MainComponent::showClickPopover() {
     juce::TextButton midiClearBtn{"Clear"};
     juce::TextButton startStopBtn{"START CLICK"};
     bool learningMidi = false;
+    unsigned midiLearnAttempt = 0;
     double lastTapMs = 0.0;
 
     explicit ClickPopoverComp(Fanfare::IemClickTrack &c) : clk(c) {
@@ -1194,7 +1195,8 @@ void MainComponent::showClickPopover() {
       addAndMakeVisible(midiBindingLbl);
 
       Fanfare::setButtonRole(midiLearnBtn, Fanfare::ButtonRole::Standard);
-      midiLearnBtn.setTooltip("Learn a MIDI CC to toggle IEM Click Start/Stop");
+      midiLearnBtn.setTooltip(
+          "Press a momentary button or raise a slider past halfway. Release or lower it before toggling again.");
       midiLearnBtn.onClick = [this] {
         if (learningMidi) {
           Fanfare::MidiLearnBus::getInstance().disarmIfOwner(this);
@@ -1203,25 +1205,28 @@ void MainComponent::showClickPopover() {
           return;
         }
         learningMidi = true;
-        midiLearnBtn.setButtonText("Move CC...");
+        const auto attempt = ++midiLearnAttempt;
+        midiLearnBtn.setButtonText("Press/raise");
         Fanfare::setButtonRole(midiLearnBtn, Fanfare::ButtonRole::Primary);
         juce::Component::SafePointer<ClickPopoverComp> safeThis(this);
         Fanfare::MidiLearnBus::Target target;
         target.label = "IEM Click Start/Stop";
         target.targetId = SetupMidiTriggers::kClickToggleKey;
-        target.onBind = [safeThis](int cc) {
-          if (safeThis == nullptr)
-            return;
-          SetupMidiTrigger t;
-          t.isProgramChange = false;
-          t.number = cc;
-          t.channel = 0; // omni
-          SetupMidiTriggers::getInstance().setTrigger(
-              SetupMidiTriggers::kClickToggleKey, t);
-          safeThis->learningMidi = false;
-          safeThis->syncMidiBinding();
-        };
-        Fanfare::MidiLearnBus::getInstance().arm(std::move(target), this);
+        target.minimumValue = SetupMidiTriggers::kClickPressValue;
+        Fanfare::MidiLearnBus::getInstance().arm(
+            std::move(target), this, [safeThis, attempt](int cc, int channel) {
+              if (safeThis == nullptr || !safeThis->learningMidi ||
+                  safeThis->midiLearnAttempt != attempt)
+                return;
+              SetupMidiTrigger t;
+              t.isProgramChange = false;
+              t.number = cc;
+              t.channel = channel;
+              SetupMidiTriggers::getInstance().setTrigger(
+                  SetupMidiTriggers::kClickToggleKey, t);
+              safeThis->learningMidi = false;
+              safeThis->syncMidiBinding();
+            });
       };
       addAndMakeVisible(midiLearnBtn);
 
@@ -1257,8 +1262,11 @@ void MainComponent::showClickPopover() {
       const auto t = SetupMidiTriggers::getInstance().getTrigger(
           SetupMidiTriggers::kClickToggleKey);
       const bool bound = (t.number >= 0);
-      midiBindingLbl.setText(bound ? t.toString() : "Not set",
-                             juce::dontSendNotification);
+      auto bindingText = t.toString();
+      if (bound && t.channel > 0)
+        bindingText += " / Ch " + juce::String(t.channel);
+      midiBindingLbl.setText(bound ? bindingText : "Not set",
+                            juce::dontSendNotification);
       midiClearBtn.setEnabled(bound);
       if (!learningMidi) {
         midiLearnBtn.setButtonText("Learn");

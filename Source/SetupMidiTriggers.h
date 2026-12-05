@@ -1,6 +1,8 @@
 #pragma once
 #include <JuceHeader.h>
 #include "FanfareConstants.h"
+#include <array>
+#include <atomic>
 
 struct SetupMidiTrigger {
     bool isProgramChange = true;
@@ -16,6 +18,8 @@ struct SetupMidiTrigger {
 class SetupMidiTriggers {
 public:
     static constexpr const char* kClickToggleKey = "__fanfare_click_toggle__";
+    static constexpr int kClickPressValue = 64;
+    static constexpr int kClickReleaseValue = 48;
 
     static SetupMidiTriggers& getInstance() {
         static SetupMidiTriggers instance;
@@ -130,11 +134,24 @@ public:
         return {};
     }
 
+    // Track CCs even during MIDI Learn, so the gesture used to bind a control
+    // doesn't also toggle the click. The lower release threshold avoids chatter
+    // around halfway when the control is a fader.
+    bool trackClickCcPress(int number, int value, int channel) noexcept {
+        auto& held = clickCcHeld[static_cast<size_t>(channel - 1)][static_cast<size_t>(number)];
+        if (value >= kClickPressValue)
+            return !held.exchange(true, std::memory_order_relaxed);
+        if (value <= kClickReleaseValue)
+            held.store(false, std::memory_order_relaxed);
+        return false;
+    }
+
 private:
     SetupMidiTriggers() {
         load();
     }
     
     mutable juce::SpinLock triggerLock;
+    std::array<std::array<std::atomic<bool>, 128>, 16> clickCcHeld{};
     juce::HashMap<juce::String, SetupMidiTrigger> triggers;
 };
