@@ -1527,7 +1527,7 @@ void MainComponent::setupHeaderButtons() {
   // IEM-only Click / Count-In button in header
   Fanfare::BackupKeyboardMap::getInstance().load();
   addAndMakeVisible(clickBtn);
-  Fanfare::setButtonRole(clickBtn, Fanfare::ButtonRole::Standard);
+  syncClickButton();
   clickBtn.setTooltip(
       "IEM-Only Click / Count-In (never sent to FOH). Left-click: Start/Stop | Shift-click or Tools menu: BPM & Count-In");
   clickBtn.onClick = [this] {
@@ -1536,14 +1536,7 @@ void MainComponent::setupHeaderButtons() {
       showClickPopover();
       return;
     }
-    auto &clk = engine.getClickTrack();
-    clk.setEnabled(!clk.isEnabled());
-    const bool on = clk.isEnabled();
-    clickBtn.setToggleState(on, juce::dontSendNotification);
-    clickBtn.setButtonText(
-        on ? ("CLK " + juce::String(juce::roundToInt(clk.getBpm()))) : "CLICK");
-    Fanfare::setButtonRole(clickBtn, on ? Fanfare::ButtonRole::Iem
-                                        : Fanfare::ButtonRole::Standard);
+    toggleIemClickTrack();
   };
 
   // Save/Load buttons
