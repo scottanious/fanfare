@@ -6,6 +6,7 @@
 #include <JuceHeader.h>
 #include <vector>
 #include <set>
+#include <optional>
 
 namespace Fanfare {
 
@@ -194,6 +195,11 @@ struct NoteTab {
     int pdfPage = 0;
 };
 
+struct SongClickSettings {
+    std::optional<double> bpm;
+    std::optional<int> beatsPerBar;
+};
+
 struct Song {
     juce::String name;
     float fohMasterLevel = 1.0f;
@@ -201,6 +207,7 @@ struct Song {
     int fohOutputOffset = 0;
     int iemOutputOffset = 2;
     int defaultMidiChannel = 1;
+    SongClickSettings click;
     std::vector<PluginState> fohFx;
     std::vector<PluginState> iemFx;
     std::vector<SongSlot> slots;
