@@ -11,6 +11,7 @@
 #include "Version.h"
 #include "RigSerializer.h"
 #include "SaveHistory.h"
+#include "StageSetupManager.h"
 #include "IemClickTrack.h"
 #include "MasterOutputLimiter.h"
 #include "MasterWavRecorder.h"
@@ -1287,10 +1288,7 @@ void importRigFromJson(const juce::String &json) {
 void applyRig(const juce::var &rig);
 std::vector<Fanfare::StageControlBinding> getSongMixerControls();
 void inheritStageMixerControl(Fanfare::StageControl action, int strip);
-bool needsLegacyMixerReview() const { return legacyMixerReview; }
-private:
-bool legacyMixerReview = false;
-public:
+const std::vector<Fanfare::StageControlBinding>& getLegacyMixerConflicts() const { return legacyMixerConflicts; }
 void performLegacyMigration();
 Fanfare::Song getSongRepresentation(const juce::String& songName = "Current Rig");
 void importRigFromSong(const Fanfare::Song& song) {
@@ -1736,6 +1734,7 @@ std::atomic<int> programChangeMode{PcIgnoreAll};
 // Hardware channels 1+2
   std::atomic<int> iemOutputOffset{2};
 // Hardware channels 3+4
+  std::vector<Fanfare::StageControlBinding> legacyMixerConflicts;
   std::atomic<bool> currentRigFreshBuild{false};
 mutable juce::CriticalSection lock;
   mutable std::timed_mutex formatManagerMutex;
