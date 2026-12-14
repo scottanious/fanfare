@@ -1965,6 +1965,8 @@ void FanfareEngine::applyRig(const juce::var &rig)
                                      || songMidiChannel == shared->channel;
           const auto sharedSources = stage.resolveDeviceName(
               Fanfare::StageSetupManager::toAliasToken(shared->role));
+          if (sharedSources.isEmpty())
+            return saved;
           bool sourceMatches = inputs.isEmpty();
           for (const auto& input : inputs)
             for (const auto& device : stage.resolveDeviceName(input))
