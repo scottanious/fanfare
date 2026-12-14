@@ -7,6 +7,8 @@ namespace Fanfare {
 class LinkedStripProcessing {
 public:
     bool isLinked() const { return path.isNotEmpty(); }
+    juce::File getPresetFile() const { return fileFor(path); }
+    const juce::Uuid& getIdentity() const { return identity; }
 
     static juce::var writeSettings(const ChannelStripSettings& settings) {
         juce::DynamicObject::Ptr object = new juce::DynamicObject();
@@ -43,6 +45,7 @@ public:
     }
 
     ChannelStripSettings restore(const juce::var& saved, const ChannelStripSettings& fallback) {
+        identity = juce::Uuid();
         path = saved.getProperty("path", "").toString();
         overrides = saved.getProperty("overrides", {}).clone();
         if (!overrides.isObject())
@@ -108,6 +111,7 @@ private:
         return left == right;
     }
 
+    juce::Uuid identity;
     juce::String path;
     juce::var shared, baseline, overrides;
 };

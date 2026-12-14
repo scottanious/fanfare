@@ -226,7 +226,7 @@ public:
     struct Callbacks {
         std::function<AudioSetupSnapshot()> captureCurrentAudio;
         std::function<juce::var()> captureRoomEffects;
-        std::function<void(const juce::var&)> applyRoomEffects;
+        std::function<void()> applyRoomEffects;
         std::function<void(const StageSetupProfile&)> activateSetup;
         std::function<bool(const juce::String& deviceType, const juce::String& outputDeviceName)> isAudioDeviceAvailable;
     };
@@ -632,10 +632,12 @@ private:
             ? nameEditor.getText().trim() : "Unnamed Stage Setup";
         editingSetup.description = descEditor.getText();
         auto& mgr = StageSetupManager::getInstance();
-        const auto wasActive = mgr.getActiveSetupId() == editingSetup.id;
+        const auto active = mgr.getActiveSetup();
+        const bool roomChanged = active.id == editingSetup.id
+            && juce::JSON::toString(active.roomEffects, true) != juce::JSON::toString(editingSetup.roomEffects, true);
         mgr.updateSetup(editingSetup);
-        if (!alsoActivate && wasActive && callbacks.applyRoomEffects)
-            callbacks.applyRoomEffects(editingSetup.roomEffects);
+        if (!alsoActivate && roomChanged && callbacks.applyRoomEffects)
+            callbacks.applyRoomEffects();
         if (alsoActivate) {
             mgr.setActiveSetupById(editingSetup.id);
             if (callbacks.activateSetup)

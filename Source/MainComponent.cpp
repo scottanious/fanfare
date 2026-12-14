@@ -285,6 +285,8 @@ void MainComponent::onStartupSplashFinished() {
   // modal (or first-run onboarding) never overlaps the splash screen.
   const auto quarantinedOnStartup = engine.consumeStartupQuarantinedPlugins();
   const bool reopened = reopenLastSongOnStartup();
+  if (!reopened)
+    refreshStageRoomEffects();
   if (!quarantinedOnStartup.empty()) {
     juce::String names;
     for (const auto &rec : quarantinedOnStartup) {
@@ -2708,6 +2710,8 @@ void MainComponent::syncClickButton() {
 }
 
 void MainComponent::timerCallback() {
+  if (roomEffectsRefreshPending)
+    refreshStageRoomEffects();
 #ifdef _WIN32
   if (const int mmcssCode =
           rtMmcssStatus.exchange(0, std::memory_order_relaxed)) {

@@ -160,6 +160,8 @@ public:
   void showBackupKeyboardDialog();
   void showStageSetupsDialog();
   void applyStageSetup(const Fanfare::StageSetupProfile &setup);
+  void refreshStageRoomEffects();
+  bool roomEffectsRefreshPending = false;
   void showConfigOverlay();
   void setActiveMidiNoteLearner(juce::Component* learner) {
     activeMidiNoteLearner = learner;

@@ -1,5 +1,6 @@
 #include "RackSlotComponent.h"
 #include "StageSetupManager.h"
+#include "RigSerializer.h"
 #include "ButtonRoles.h"
 #include "ThemeManager.h"
 #include "Logger.h"
@@ -2908,6 +2909,7 @@ void RackSlotComponent::showStripActionsMenu() {
     processing.addItem(22, "Reload shared processing");
     processing.addItem(23, "Reset song processing overrides");
     processing.addItem(24, "Unlink and keep current settings");
+    processing.addItem(25, "Update shared preset from this strip...");
   }
   menu.addSubMenu("Shared strip processing", processing);
   menu.addSeparator();
@@ -2944,10 +2946,12 @@ void RackSlotComponent::showStripActionsMenu() {
           case 21: {
             auto chooser = std::make_shared<juce::FileChooser>("Link to strip processing",
                 FanfareConstants::getAppDirectory().getChildFile("strips"), "*.orstrip");
+            const auto identity = safe->slot.linkedProcessing.getIdentity();
             chooser->launchAsync(juce::FileBrowserComponent::openMode |
                                  juce::FileBrowserComponent::canSelectFiles,
-                [safe, chooser](const auto& result) {
-                  if (safe == nullptr || result.getResult() == juce::File{})
+                [safe, chooser, identity](const auto& result) {
+                  if (safe == nullptr || safe->slot.linkedProcessing.getIdentity() != identity
+                      || result.getResult() == juce::File{})
                     return;
                   if (!safe->slot.linkedProcessing.link(result.getResult(), safe->slot.getStrip()))
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
@@ -2962,6 +2966,33 @@ void RackSlotComponent::showStripActionsMenu() {
                   "Shared strip processing", "The linked strip preset could not be read.");
             break;
           case 24: safe->slot.linkedProcessing = {}; break;
+          case 25: {
+            const auto file = safe->slot.linkedProcessing.getPresetFile();
+            const auto identity = safe->slot.linkedProcessing.getIdentity();
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                .withTitle("Update shared strip processing")
+                .withMessage("Update " + file.getFileNameWithoutExtension()
+                             + " from this strip? Songs that link to it will pick up the new settings when loaded.")
+                .withButton("Update").withButton("Cancel"),
+                [safe, file, identity](int result) {
+                  if (result != 1 || safe == nullptr
+                      || safe->slot.linkedProcessing.getIdentity() != identity)
+                    return;
+                  auto preset = juce::JSON::parse(file);
+                  auto* object = preset.getDynamicObject();
+                  if (object != nullptr && preset.getProperty("strip", {}).isObject()) {
+                    const auto current = Fanfare::captureStrip(safe->slot.getStrip());
+                    object->setProperty("strip", Fanfare::LinkedStripProcessing::writeSettings(current));
+                    if (Fanfare::RigSerializer::save(file, juce::JSON::toString(preset))) {
+                      safe->slot.linkedProcessing.reload(safe->slot.getStrip(), true);
+                      return;
+                    }
+                  }
+                  juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                      "Shared strip processing", "Could not update the linked strip preset.");
+                });
+            break;
+          }
           default: break;
         }
       });
