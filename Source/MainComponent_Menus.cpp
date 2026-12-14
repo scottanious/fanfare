@@ -367,7 +367,12 @@ void MainComponent::showGigNotepadWindow() {
     return;
   }
   gigNotepadWindow = std::make_unique<GigNotepadWindow>(
-      engine, [this] { gigNotepadWindow.reset(); });
+      engine, [this] { gigNotepadWindow.reset(); }, [this](int index) {
+        if (auto* strip = rackSlotComponents[index]; strip != nullptr && strip->onShowMp3Player) {
+          strip->onShowMp3Player();
+          getTopLevelComponent()->toFront(true);
+        }
+      });
 }
 
 void MainComponent::hideLoadingOverlay() { loadingOverlay.reset(); }

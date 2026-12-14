@@ -7,6 +7,7 @@
 #include "ThemeManager.h"
 #include "MidiLearnBus.h"
 #include "SetupMidiTriggers.h"
+#include "GigBackingTransport.h"
 #include "FanfareConstants.h"
 #include <thread>
 
@@ -492,7 +493,16 @@ private:
 class GigNotepadComponent : public juce::Component,
                             public juce::TextEditor::Listener {
 public:
-    GigNotepadComponent(FanfareEngine& eng) : engine(eng) {
+    GigNotepadComponent(FanfareEngine& eng, std::function<void(int)> openBackingPlayer = {})
+        : engine(eng), backingTransport(eng)
+    {
+        backingTransport.onOpenPlayer = std::move(openBackingPlayer);
+        backingTransport.onAvailabilityChanged = [this] {
+            backingTransport.setVisible(backingTransport.hasPlayer());
+            resized();
+        };
+        addChildComponent(backingTransport);
+        backingTransport.setVisible(backingTransport.hasPlayer());
         setOpaque(true);
 
         songTitleLabel.setFont(juce::FontOptions("Barlow Condensed", 15.0f, juce::Font::bold));
@@ -1154,6 +1164,10 @@ public:
 
         area.removeFromTop(6);
 
+        if (backingTransport.isVisible()) {
+            backingTransport.setBounds(area.removeFromBottom(28));
+            area.removeFromBottom(6);
+        }
         liveViewport.setBounds(area);
         if (liveViewer) {
             liveViewer->setSize(juce::jmax(200, area.getWidth() - 16), liveViewer->getHeight());
@@ -1177,6 +1191,7 @@ public:
 
 private:
     FanfareEngine& engine;
+    Fanfare::GigBackingTransport backingTransport;
     std::vector<Fanfare::NoteTab> tabs;
     int activeTab = 0;
 

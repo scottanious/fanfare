@@ -6,7 +6,8 @@
 
 class GigNotepadWindow : public juce::DocumentWindow {
 public:
-    GigNotepadWindow(FanfareEngine& eng, std::function<void()> onClose)
+    GigNotepadWindow(FanfareEngine& eng, std::function<void()> onClose,
+                     std::function<void(int)> openBackingPlayer)
         : DocumentWindow("Fanfare Gig Notepad & Stage Notes",
                          ThemeManager::get(Theme::Role::panel),
                          DocumentWindow::closeButton | DocumentWindow::minimiseButton),
@@ -16,7 +17,7 @@ public:
         setResizable(true, false);
         setResizeLimits(400, 300, 1920, 1080);
 
-        auto* notepad = new GigNotepadComponent(eng);
+        auto* notepad = new GigNotepadComponent(eng, std::move(openBackingPlayer));
         notepad->setSize(650, 520);
         setContentOwned(notepad, true);
 
