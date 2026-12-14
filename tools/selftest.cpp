@@ -25,6 +25,7 @@
 #include "StageKeyboardDock.h"
 #include "StageSetupManager.h"
 #include "SetlistManager.h"
+#include "StageRoomEffects.h"
 #include "OutOfProcessPluginScanner.h"
 #include "PluginQuarantine.h"
 #include "RigBuilder.h"
@@ -3780,6 +3781,113 @@ void runSoundFontSlotTests(CheckFn&& check) {
         renderEngine.setStageOutputRouting(true, 0, 0, true);
         render(2);
         check(peaks[0] > 1.0e-3f, "Explicit headphone practice shares Click on the main output");
+    }
+
+    {
+        using Fanfare::LinkedStripProcessing;
+        auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getNonexistentChildFile("fanfare-shared-strip", "");
+        folder.createDirectory();
+        const auto preset = folder.getChildFile("Shared Piano.orstrip");
+        const auto writePreset = [&](int comp, int gate) {
+            auto value = juce::JSON::parse(R"({"strip":{"eqEnabled":true}})");
+            auto strip = value.getProperty("strip", {});
+            strip.getDynamicObject()->setProperty("compAmount", comp);
+            strip.getDynamicObject()->setProperty("gateThreshold", gate);
+            return preset.replaceWithText(juce::JSON::toString(value));
+        };
+        check(writePreset(5, -40), "Shared strip fixture writes successfully");
+        FanfareEngine first;
+        auto* piano = first.getSlot(1);
+        piano->setName("Song Piano");
+        check(piano->linkedProcessing.link(preset, piano->getStrip()),
+              "A song can link its processing to a strip preset");
+        piano->getStrip().compAmount.store(9.0f);
+        const auto song = first.exportRigToJson();
+        check(writePreset(7, -25), "A shared strip preset can be updated independently");
+        FanfareEngine second;
+        second.importRigFromJson(song);
+        auto* reopened = second.getSlot(1);
+        check(reopened->getStrip().compAmount.load() == 9.0f
+                  && reopened->getStrip().gateThreshold.load() == -25.0f
+                  && reopened->getName() == "Song Piano",
+              "A saved song applies only its overrides over the updated preset");
+        check(reopened->linkedProcessing.reload(reopened->getStrip(), true)
+                  && reopened->getStrip().compAmount.load() == 7.0f,
+              "Reset overrides restores the current shared processing");
+        if (preset.deleteFile()) {
+            FanfareEngine offline;
+            offline.importRigFromJson(song);
+            check(offline.getSlot(1)->getStrip().compAmount.load() == 9.0f
+                      && offline.getSlot(1)->getStrip().gateThreshold.load() == -40.0f,
+                  "Missing linked files use the song's last saved processing");
+        }
+        folder.deleteRecursively();
+    }
+
+    {
+        using Link = Fanfare::LinkedStripProcessing;
+        const auto preset = juce::JSON::parse(R"({
+            "strip": {},
+            "chain": [{"path":"AudioUnit:Effects/aufx,dely,appl","state":"shared-new"}, null,
+                      {"path":"AudioUnit:Effects/aufx,dely,appl","state":"added"}]
+        })");
+        const auto oldChain = juce::JSON::parse(R"([
+            {"path":"AudioUnit:Effects/aufx,dely,appl","state":"saved-old","enabled":false},
+            {"path":"AudioUnit:Synths/aumu,test,appl","state":"instrument"}
+        ])");
+        const auto noOverrides = juce::JSON::parse(R"({"path":"Shared.orstrip","audioUnitOverrides":[]})");
+        const auto stateAt = [](const auto& chain, int i) {
+            return Link::entryAt(chain, i).getProperty("state", "").toString();
+        };
+        auto resolved = Link::resolveAudioUnits(noOverrides, oldChain, preset);
+        check(stateAt(resolved.chain, 0) == "shared-new"
+                  && !(bool)Link::entryAt(resolved.chain, 0).getProperty("enabled", true)
+                  && stateAt(resolved.chain, 1) == "instrument"
+                  && stateAt(resolved.chain, 2) == "added",
+              "Linked AU state follows the preset while song routing and instruments stay local");
+
+        const auto legacy = juce::JSON::parse(R"({"path":"Shared.orstrip"})");
+        auto migrated = Link::resolveAudioUnits(legacy, oldChain, preset);
+        check(migrated.overrides.contains(0) && stateAt(migrated.chain, 0) == "saved-old",
+              "An older linked song keeps its independent AU state when it differs from the preset");
+        const auto missing = Link::resolveAudioUnits(noOverrides, oldChain, {});
+        check(stateAt(missing.chain, 0) == "saved-old", "Missing presets keep the song's saved AU state");
+
+        Link link;
+        Fanfare::ChannelStripSettings strip;
+        link.restore(noOverrides, strip, preset);
+        link.setAudioUnitBaseline(resolved, preset);
+        auto edited = resolved.chain.clone();
+        edited[0].getDynamicObject()->setProperty("state", "song-edit");
+        edited[2] = juce::var{};
+        const auto saved = link.save(strip, edited);
+        const auto restored = Link::resolveAudioUnits(saved, edited, preset);
+        check(restored.overrides.contains(0) && restored.overrides.contains(2)
+                  && stateAt(restored.chain, 0) == "song-edit" && !Link::entryAt(restored.chain, 2).isObject(),
+              "A linked song can override an AU setting or remove a shared AU socket");
+    }
+
+    {
+        auto& stage = Fanfare::StageSetupManager::getInstance();
+        const auto previous = stage.toJsonVar();
+        const auto data = juce::JSON::parse(R"({"activeSetupId":"fx","setups":[{"id":"fx",
+            "name":"Test Room","roomEffects":{"fohFx":[],"iemFx":[]}}]})");
+        check(stage.fromJsonVar(data) && stage.getActiveSetup().roomEffects.isObject(),
+              "Stage setups restore explicitly empty room effect chains");
+        auto song = juce::JSON::parse(R"({"channels":[],"fohFx":[{"path":"old-room-effect"}]})");
+        Fanfare::prepareRoomEffects(song);
+        const auto effective = song.getProperty("fohFx", {});
+        auto original = song.getProperty("_songMasterEffects", {}).getProperty("fohFx", {});
+        check(effective.isArray() && effective.size() == 0 && original.size() == 1,
+              "Stage room effects replace the live chain while retaining the song chain");
+        FanfareEngine engine;
+        engine.applyRig(song);
+        const auto saved = juce::JSON::parse(engine.exportRigToJson());
+        check(saved.getProperty("fohFx", {}).size() == 1
+                  && !saved.hasProperty("_songMasterEffects"),
+              "Saving a song preserves its own effects and omits runtime room state");
+        stage.fromJsonVar(previous);
     }
 
     // Full HarmParams round-trip (all new fields) + Exact Legacy Africa Part 2 & C Split presets

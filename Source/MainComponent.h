@@ -162,6 +162,8 @@ public:
   void applyStageSetup(const Fanfare::StageSetupProfile &setup);
   void refreshStageOutputRouting();
   void changeOutputPair(bool forFoh, int channel);
+  void refreshStageRoomEffects();
+  bool roomEffectsRefreshPending = false;
   void showConfigOverlay();
   void setActiveMidiNoteLearner(juce::Component* learner) {
     activeMidiNoteLearner = learner;

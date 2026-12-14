@@ -1289,6 +1289,8 @@ void importRigFromSong(const Fanfare::Song& song) {
 
   
 Fanfare::SongSlot exportSlot(int slotIdx);
+bool applyLinkedStripProcessing(int slotIdx, const juce::File& file, bool newLink, bool resetOverrides);
+bool updateLinkedStripPreset(int slotIdx, const juce::File& file);
 void importSlot(int slotIdx, const Fanfare::SongSlot& songSlot);
 // Apply a SongSlot preset directly (e.g. from drag-and-drop). Thread-safe:
   // takes the engine lock.
@@ -1307,6 +1309,9 @@ void saveRigToFile() {
 
   
 void loadRigFromFile();
+juce::var captureMasterEffects();
+void applyStageRoomEffects(const juce::var& room);
+void applyMasterEffects(const juce::var& data);
 juce::var getPluginVar(juce::AudioPluginInstance *plugin);
 juce::String normalizePath(const juce::String &path) const;
 juce::var songSlotToPluginVar(const Fanfare::PluginState& ps);
@@ -1355,7 +1360,7 @@ void clearMasterChains();
 bool findPrimaryPluginDescription(const juce::String &path,
                                   juce::PluginDescription &outDesc,
                                   juce::String &outError);
-void clearAllRacks();
+void clearAllRacks(bool preserveRoomEffects = false);
 void clearSlotChain(int slotIdx);
 bool isCurrentRigFreshBuild() const { return currentRigFreshBuild.load(); }
   
@@ -1746,6 +1751,7 @@ std::atomic<int> programChangeMode{PcIgnoreAll};
 
   // Stage output pairs and Click policy are published together to the audio thread.
   std::atomic<uint32_t> stageOutputRouting{1u << 17};
+  juce::var songMasterEffects; // Song-owned data while a Stage Setup is providing the live chains.
   std::atomic<int> fohOutputOffset{0};
 // Hardware channels 1+2
   std::atomic<int> iemOutputOffset{2};
