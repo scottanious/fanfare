@@ -197,17 +197,20 @@ void runDefectRegressionTests(CheckFn&& check) {
         FanfareEngine eng;
         eng.setSongClickBpm(93.0);
         eng.getClickTrack().setBeatsPerBar(6);
+        eng.getClickTrack().setMode(Fanfare::IemClickTrack::CountIn2Bars);
         eng.setMasterBpm(145.0); // Simulate the live BPM received from MIDI clock.
         const auto saved = eng.exportRigToJson();
         const auto typed = eng.getSongRepresentation();
         const auto savedClick = Fanfare::RigSerializer::readSongClickSettings(juce::JSON::parse(saved));
         check(savedClick.bpm == 93.0 && savedClick.beatsPerBar == 6 &&
-                  typed.click.bpm == 93.0 && typed.click.beatsPerBar == 6,
+                  typed.click.bpm == 93.0 && typed.click.beatsPerBar == 6
+                  && savedClick.mode == Fanfare::IemClickTrack::CountIn2Bars,
               "Song click: saves the chosen BPM and signature instead of the live MIDI clock BPM");
 
         Fanfare::Song roundTripped;
         check(Fanfare::RigSerializer::varToSong(Fanfare::RigSerializer::songToVar(typed), roundTripped) &&
-                  roundTripped.click.bpm == 93.0 && roundTripped.click.beatsPerBar == 6,
+                  roundTripped.click.bpm == 93.0 && roundTripped.click.beatsPerBar == 6
+                  && roundTripped.click.mode == Fanfare::IemClickTrack::CountIn2Bars,
               "Song click: typed serialization round-trips tempo and signature");
 
         eng.setSongClickBpm(112.0);
@@ -216,12 +219,21 @@ void runDefectRegressionTests(CheckFn&& check) {
         eng.importRigFromJson(saved);
         check(eng.getSongClickBpm() == 93.0 && eng.getMasterBpm() == 93.0 &&
                   eng.getClickTrack().getBpm() == 93.0f && eng.getClickTrack().getBeatsPerBar() == 6 &&
-                  eng.getClickTrack().isEnabled(),
-              "Song click: restores saved tempo and signature while preserving the running state");
+                  eng.getClickTrack().getMode() == Fanfare::IemClickTrack::CountIn2Bars &&
+                  !eng.getClickTrack().isEnabled(),
+              "Song click: restores tempo, meter and count-in and starts stopped");
         eng.importRigFromJson(R"({"version":2,"channels":[]})");
         eng.importRigFromJson(R"({"version":2,"clickBpm":"bad","clickBeatsPerBar":0,"channels":[]})");
-        check(eng.getSongClickBpm() == 93.0 && eng.getClickTrack().getBeatsPerBar() == 6,
-              "Song click: missing or invalid fields preserve the current settings");
+        check(eng.getSongClickBpm() == 120.0 && eng.getClickTrack().getBeatsPerBar() == 4
+                  && eng.getClickTrack().getMode() == Fanfare::IemClickTrack::Continuous,
+              "Song click: older songs use stable defaults for missing or invalid settings");
+
+        eng.setMidiClockInEnabled(true);
+        eng.setMasterBpm(107.0);
+        eng.importRigFromJson(saved);
+        check(eng.getSongClickBpm() == 93.0 && eng.getMasterBpm() == 107.0
+                  && eng.getClickTrack().getBpm() == 107.0f,
+              "Song click: loading a song keeps external MIDI clock in charge of live tempo");
     }
 
     // Defect 1: compMakeupDb & compPreset persist through rig, scene, strip, and RigSerializer

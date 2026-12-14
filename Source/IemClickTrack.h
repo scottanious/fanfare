@@ -13,6 +13,8 @@ namespace Fanfare {
 class IemClickTrack {
 public:
   enum Mode : int { Continuous = 0, CountIn1Bar = 1, CountIn2Bars = 2 };
+  static constexpr double defaultBpm = 120.0;
+  static constexpr int defaultBeatsPerBar = 4;
 
   void prepare(double sampleRate) {
     sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
@@ -147,8 +149,8 @@ private:
   double sr = 44100.0;
   std::atomic<bool> enabled{false};
   std::atomic<bool> restartPending{false};
-  std::atomic<float> bpm{120.0f};
-  std::atomic<int> beatsPerBar{4};
+  std::atomic<float> bpm{(float)defaultBpm};
+  std::atomic<int> beatsPerBar{defaultBeatsPerBar};
   std::atomic<int> mode{Continuous};
   std::atomic<float> level{0.55f};
   std::atomic<int> currentBeat{0};
