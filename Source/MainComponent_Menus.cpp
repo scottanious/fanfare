@@ -1719,6 +1719,7 @@ void MainComponent::showClickPopover() {
       sigCombo.addItem("3/4", 3);
       sigCombo.addItem("6/8", 6);
       sigCombo.addItem("2/4", 2);
+      sigCombo.addItem("1/1 (no accent)", 1);
       sigCombo.setSelectedId(clk.getBeatsPerBar(), juce::dontSendNotification);
       sigCombo.onChange = [this] { clk.setBeatsPerBar(sigCombo.getSelectedId()); };
       addAndMakeVisible(sigCombo);
