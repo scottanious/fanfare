@@ -52,7 +52,7 @@ public:
             overrides = juce::var(new juce::DynamicObject());
         auto effective = writeSettings(fallback);
         const auto preset = readPreset(fileFor(path));
-        shared = {};
+        shared = juce::var();
         if (preset.isObject()) {
             ChannelStripSettings base;
             readStripFromObject(preset, base, true);

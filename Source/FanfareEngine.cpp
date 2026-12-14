@@ -1430,7 +1430,7 @@ void FanfareEngine::applyStageRoomEffects(const juce::var& room) {
         applyMasterEffects(room);
       } else if (songMasterEffects.isObject()) {
         applyMasterEffects(songMasterEffects);
-        songMasterEffects = {};
+        songMasterEffects = juce::var();
       }
     }
     flushReapQueue();
@@ -3688,7 +3688,7 @@ void FanfareEngine::clearAllRacks(bool preserveRoomEffects)
         empty->setProperty(key, juce::Array<juce::var>{});
       songMasterEffects = juce::var(empty);
     } else {
-      songMasterEffects = {};
+      songMasterEffects = juce::var();
       clearMasterChains();
     }
     {

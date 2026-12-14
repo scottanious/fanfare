@@ -429,7 +429,7 @@ public:
         addAndMakeVisible(captureRoomBtn);
         useSongFxBtn.setButtonText("Use song effects");
         useSongFxBtn.onClick = [this] {
-            editingSetup.roomEffects = {};
+            editingSetup.roomEffects = juce::var();
             updateRoomButtons();
         };
         addAndMakeVisible(useSongFxBtn);
