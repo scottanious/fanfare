@@ -248,10 +248,6 @@ public:
         return false;
     }
 
-    static int resolveLegacyMixerCC(int saved, bool explicitScope, const std::optional<StageControlBinding>& shared) {
-        return !explicitScope && saved >= 0 && shared && shared->cc == saved ? -1 : saved;
-    }
-
     bool hasClickControl() const noexcept { return stageClickConfigured.load(std::memory_order_acquire); }
 
     void setLiveMonitorActive(bool active) {
