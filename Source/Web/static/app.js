@@ -118,6 +118,7 @@
   const upNextLabel = document.getElementById('upNextLabel');
   const nextSongName = document.getElementById('nextSongName');
   const preloadDot = document.getElementById('preloadDot');
+  const hudPrevBtn = document.getElementById('hudPrevBtn');
   const hudNextBtn = document.getElementById('hudNextBtn');
   const hudNextBtnText = document.getElementById('hudNextBtnText');
 
@@ -405,6 +406,8 @@
         preloadDot.title = "No preload in flight";
       }
     }
+
+    if (hudPrevBtn) hudPrevBtn.disabled = !(currentStatus.hasPreviousSetlistSong ?? (activeIdx > 0));
 
     // Hero Next Button Glow
     if (hudNextBtn) {
@@ -722,7 +725,7 @@
         </div>
 
         <div class="bubble-action-pillar">
-          <button class="btn-bubble-action btn-bubble-queue" title="Add to Setlist Queue as Up Next">+ QUEUE</button>
+          <button class="btn-bubble-action btn-bubble-queue" title="Add to end of the active setlist">+ SET</button>
           <button class="btn-bubble-action btn-bubble-play ${isActive ? 'is-live' : ''}" title="Activate Immediately">${isActive ? 'LIVE' : 'SELECT'}</button>
         </div>
       `;
@@ -745,11 +748,11 @@
         queueBtn.onclick = (e) => {
           e.stopPropagation();
           sendWsMessage({ type: 'queue_song', path: song.path || song.fullPath || songName });
-          queueBtn.innerText = 'QUEUED';
+          queueBtn.innerText = 'ADDED';
           queueBtn.classList.add('queued');
           setTimeout(() => {
             if (queueBtn) {
-              queueBtn.innerText = '+ QUEUE';
+              queueBtn.innerText = '+ SET';
               queueBtn.classList.remove('queued');
             }
           }, 1500);
@@ -1273,7 +1276,6 @@
   }
 
   // Setlist Nav Buttons
-  const hudPrevBtn = document.getElementById('hudPrevBtn');
   if (hudPrevBtn) hudPrevBtn.onclick = () => sendWsMessage({ type: 'prev_setlist' });
   if (hudNextBtn) hudNextBtn.onclick = () => sendWsMessage({ type: 'next_setlist' });
 
