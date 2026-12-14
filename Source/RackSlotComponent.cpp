@@ -537,9 +537,9 @@ private:
       midiInBtn.setButtonText("All MIDI Inputs");
       midiInBtn.setTooltip("All connected MIDI devices route to this strip. Click to select specific devices.");
     } else if (devs.size() == 1) {
-      midiInBtn.setButtonText(anyUnresolved ? (devs[0] + " (UNASSIGNED -> All)") : devs[0]);
+      midiInBtn.setButtonText(anyUnresolved ? (devs[0] + " (unassigned)") : devs[0]);
       midiInBtn.setTooltip(anyUnresolved
-          ? ("Role " + devs[0] + " has no device assigned in the active Stage Setup - falling back to All MIDI Inputs. Open Rig > Stage Setups to assign it.")
+          ? ("Role " + devs[0] + " has no direct device assignment. Open Rig > Stage Setups to check its fallback.")
           : ("MIDI Input: " + devs[0]));
     } else if (devs.size() == 2) {
       midiInBtn.setButtonText(devs[0] + ", " + devs[1] + (anyUnresolved ? " (!)" : ""));

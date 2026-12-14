@@ -3709,7 +3709,77 @@ void runSoundFontSlotTests(CheckFn&& check) {
                   && !dispatch("M-VAVE SMC-Mixer", 2, 127),
               "Switching Stage Setups also switches the active control bindings");
 
+        sm.setActiveSetupById("s-1board");
+        auto missingSetup = sm.getActiveSetup();
+        for (auto& binding : missingSetup.bindings) {
+            if (binding.aliasName == "Upper Keys") {
+                binding.physicalDeviceName = "Unplugged Upper Board";
+                binding.missing = Fanfare::MissingMidiRole::mainKeys;
+            }
+        }
+        missingSetup.audio.clickOnMain = false;
+        sm.updateSetup(missingSetup);
+        const juce::StringArray enabled{"Yamaha CK88", "M-VAVE SMC-Mixer"};
+        const auto fallback = sm.resolveInputRoute("@Upper Keys", enabled);
+        check(fallback.device == "Yamaha CK88" && !fallback.legacyAllInputs,
+              "Missing Upper Keys can follow Main Keys without accepting the control surface");
+        auto reconnected = enabled;
+        reconnected.add("Unplugged Upper Board");
+        check(sm.resolveInputRoute("@Upper Keys", reconnected).device == "Unplugged Upper Board",
+              "The assigned keyboard takes precedence when it reconnects");
+        for (auto& binding : missingSetup.bindings)
+            if (binding.aliasName == "Upper Keys")
+                binding.missing = Fanfare::MissingMidiRole::unassigned;
+        sm.updateSetup(missingSetup);
+        check(sm.fromJsonVar(sm.toJsonVar()) && !sm.getActiveSetup().audio.clickOnMain
+                  && sm.resolveInputRoute("@Upper Keys", enabled).device.isEmpty()
+                  && !sm.resolveInputRoute("@Upper Keys", enabled).legacyAllInputs,
+              "The explicit silent role and IEM-only Click survive profile serialization");
+        check(sm.resolveInputRoute("@Missing Legacy Role", enabled).legacyAllInputs,
+              "Old unspecified roles retain their compatibility fallback");
+
         sm.fromJsonVar(savedBackup);
+    }
+
+    {
+        FanfareEngine eng;
+        eng.setStageOutputRouting(true, 0, 2, false);
+        eng.applyRig(juce::JSON::parse(R"({"fohOutputOffset":4,"iemOutputOffset":0,"channels":[]})"));
+        check(eng.getFohOutputOffset() == 0 && eng.getIemOutputOffset() == 2,
+              "Song changes preserve verified Stage Setup output pairs");
+        eng.setStageOutputRouting(false, 0, 2, false);
+        check(eng.getFohOutputOffset() == 4 && eng.getIemOutputOffset() == 0,
+              "The song's legacy pairs remain available without a hardware setup override");
+
+        // A fresh engine isolates the output routing from the post-load mute
+        // used to drain plug-in tails when changing a song.
+        FanfareEngine renderEngine;
+        constexpr int frames = 512;
+        renderEngine.prepareToPlay(frames, 48000.0);
+        juce::AudioBuffer<float> output(4, frames);
+        auto* channels = output.getArrayOfWritePointers();
+        float peaks[4]{};
+        const auto render = [&](int available) {
+            std::fill(std::begin(peaks), std::end(peaks), 0.0f);
+            renderEngine.getClickTrack().setEnabled(false);
+            renderEngine.getClickTrack().setEnabled(true);
+            juce::MidiBuffer midi;
+            for (int i = 0; i < 6; ++i) {
+                renderEngine.processAudio(nullptr, 0, channels, available, frames, midi);
+                for (int j = 0; j < available; ++j)
+                    peaks[j] = juce::jmax(peaks[j], output.getMagnitude(j, 0, frames));
+            }
+        };
+        renderEngine.setStageOutputRouting(true, 0, 2, false);
+        render(4);
+        check(peaks[0] < 1.0e-5f && peaks[2] > 1.0e-3f,
+              "An isolated Click renders to dedicated IEM, with no signal on FOH");
+        renderEngine.setStageOutputRouting(true, 0, 0, false);
+        render(2);
+        check(peaks[0] < 1.0e-5f, "A mistakenly shared IEM pair cannot leak Click to FOH");
+        renderEngine.setStageOutputRouting(true, 0, 0, true);
+        render(2);
+        check(peaks[0] > 1.0e-3f, "Explicit headphone practice shares Click on the main output");
     }
 
     // Full HarmParams round-trip (all new fields) + Exact Legacy Africa Part 2 & C Split presets

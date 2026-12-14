@@ -15,6 +15,8 @@ struct MidiCcRemap {
     int dstCC = -1;
 };
 
+enum class MissingMidiRole { legacyAllInputs, mainKeys, unassigned };
+
 struct DeviceAliasBinding {
     juce::String aliasName;
     juce::String physicalDeviceName; // empty = unassigned
@@ -22,6 +24,7 @@ struct DeviceAliasBinding {
     int transposeSemis = 0;          // -24..+24
     bool invertSustain = false;
     std::vector<MidiCcRemap> ccRemaps;
+    MissingMidiRole missing = MissingMidiRole::legacyAllInputs;
 };
 
 struct AudioSetupSnapshot {
@@ -35,6 +38,7 @@ struct AudioSetupSnapshot {
     juce::String outputChannelsBitString;
     int fohOutputOffset = 0;
     int iemOutputOffset = 2;
+    bool clickOnMain = true;
 };
 
 enum class StageControl { foh, iem, mute, click };
@@ -250,6 +254,44 @@ public:
 
     bool hasClickControl() const noexcept { return stageClickConfigured.load(std::memory_order_acquire); }
 
+    struct InputRoute {
+        juce::String device;
+        bool legacyAllInputs = false;
+    };
+
+    InputRoute resolveInputRoute(const juce::String& nameOrAlias,
+                                 const juce::StringArray& enabledDevices) const {
+        const juce::SpinLock::ScopedLockType sl(lock);
+        const auto role = stripAliasPrefix(nameOrAlias);
+        if (!nameOrAlias.startsWith(kAliasPrefix) && !globalAliases.contains(role, true))
+            return {nameOrAlias, false};
+        for (const auto& setup : setups) {
+            if (setup.id != activeSetupId)
+                continue;
+
+            const DeviceAliasBinding* main = nullptr;
+            const DeviceAliasBinding* target = nullptr;
+            for (const auto& binding : setup.bindings) {
+                if (binding.aliasName.equalsIgnoreCase(role))
+                    target = &binding;
+                if (binding.aliasName.equalsIgnoreCase("Main Keys"))
+                    main = &binding;
+            }
+            if (target == nullptr)
+                return {{}, true};
+            if (target->physicalDeviceName.isNotEmpty()
+                && enabledDevices.contains(target->physicalDeviceName, true))
+                return {target->physicalDeviceName, false};
+            if (target->missing == MissingMidiRole::mainKeys && main != nullptr
+                && main->physicalDeviceName.isNotEmpty()
+                && enabledDevices.contains(main->physicalDeviceName, true))
+                return {main->physicalDeviceName, false};
+            return {{}, target->missing == MissingMidiRole::legacyAllInputs
+                         && target->physicalDeviceName.isEmpty()};
+        }
+        return {{}, true};
+    }
+
     void setLiveMonitorActive(bool active) {
         liveMonitorActive.store(active, std::memory_order_release);
     }
@@ -271,6 +313,7 @@ public:
 
     juce::String createSetup(const juce::String& name, const juce::String& duplicateFromId = {}) {
         StageSetupProfile p;
+        p.audio.clickOnMain = false;
         p.id = juce::Uuid().toString();
         p.name = name.trim().isNotEmpty() ? name.trim() : "New Stage Setup";
 
@@ -766,6 +809,7 @@ private:
             bo->setProperty("forceChannel", b.forceChannel);
             bo->setProperty("transposeSemis", b.transposeSemis);
             bo->setProperty("invertSustain", b.invertSustain);
+            bo->setProperty("missingRole", (int)b.missing);
             juce::Array<juce::var> rmArr;
             for (const auto& rm : b.ccRemaps) {
                 auto* rmo = new juce::DynamicObject();
@@ -803,6 +847,7 @@ private:
         ao->setProperty("outputChannelsBitString", p.audio.outputChannelsBitString);
         ao->setProperty("fohOutputOffset", p.audio.fohOutputOffset);
         ao->setProperty("iemOutputOffset", p.audio.iemOutputOffset);
+        ao->setProperty("clickOnMain", p.audio.clickOnMain);
         o->setProperty("audio", juce::var(ao));
 
         return juce::var(o);
@@ -825,6 +870,10 @@ private:
                 b.forceChannel = (int)bv.getProperty("forceChannel", 0);
                 b.transposeSemis = (int)bv.getProperty("transposeSemis", 0);
                 b.invertSustain = (bool)bv.getProperty("invertSustain", false);
+                const int missing = bv.getProperty("missingRole", 0);
+                if (missing >= (int)MissingMidiRole::legacyAllInputs
+                    && missing <= (int)MissingMidiRole::unassigned)
+                    b.missing = (MissingMidiRole)missing;
                 if (auto* rmArr = bv.getProperty("ccRemaps", juce::var()).getArray()) {
                     for (const auto& rmv : *rmArr) {
                         if (!rmv.isObject()) continue;
@@ -872,6 +921,7 @@ private:
             p.audio.outputChannelsBitString = av.getProperty("outputChannelsBitString", juce::String()).toString();
             p.audio.fohOutputOffset = (int)av.getProperty("fohOutputOffset", 0);
             p.audio.iemOutputOffset = (int)av.getProperty("iemOutputOffset", 2);
+            p.audio.clickOnMain = (bool)av.getProperty("clickOnMain", true);
         }
 
         return p;

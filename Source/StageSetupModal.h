@@ -54,6 +54,15 @@ public:
             l.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::engrave));
         };
 
+        styleLbl(missingLbl, "IF DEVICE MISSING"); addAndMakeVisible(missingLbl);
+        missingCombo.addItem("Use legacy fallback", 1);
+        missingCombo.addItem("Use Main Keys", 2);
+        missingCombo.addItem("Leave unassigned", 3);
+        missingCombo.setItemEnabled(2, !binding.aliasName.equalsIgnoreCase("Main Keys"));
+        missingCombo.setSelectedId((int)binding.missing + 1, juce::dontSendNotification);
+        missingCombo.setTooltip("The legacy fallback accepts all devices only when this role has no assignment.");
+        addAndMakeVisible(missingCombo);
+
         styleLbl(chLbl, "FORCE CHANNEL"); addAndMakeVisible(chLbl);
         chCombo.addItem("Keep Original", 1);
         for (int c = 1; c <= 16; ++c)
@@ -83,6 +92,7 @@ public:
         applyBtn.setButtonText("APPLY");
         Fanfare::setButtonRole(applyBtn, Fanfare::ButtonRole::Primary);
         applyBtn.onClick = [this] {
+            binding.missing = (MissingMidiRole)(missingCombo.getSelectedId() - 1);
             binding.forceChannel = chCombo.getSelectedId() - 1;
             binding.transposeSemis = (int)transSlider.getValue();
             binding.invertSustain = invertSusToggle.getToggleState();
@@ -107,7 +117,7 @@ public:
         };
         addAndMakeVisible(applyBtn);
 
-        setSize(330, 236);
+        setSize(350, 270);
     }
 
     void paint(juce::Graphics& g) override {
@@ -118,6 +128,11 @@ public:
         auto r = getLocalBounds().reduced(12);
         titleLbl.setBounds(r.removeFromTop(20));
         hintLbl.setBounds(r.removeFromTop(18));
+        r.removeFromTop(8);
+
+        auto policy = r.removeFromTop(26);
+        missingLbl.setBounds(policy.removeFromLeft(125));
+        missingCombo.setBounds(policy);
         r.removeFromTop(8);
 
         auto r1 = r.removeFromTop(26);
@@ -143,8 +158,8 @@ public:
 private:
     DeviceAliasBinding binding;
     std::function<void(const DeviceAliasBinding&)> applyCb;
-    juce::Label titleLbl, hintLbl, chLbl, transLbl, ccLbl;
-    juce::ComboBox chCombo;
+    juce::Label titleLbl, hintLbl, chLbl, transLbl, ccLbl, missingLbl;
+    juce::ComboBox chCombo, missingCombo;
     juce::Slider transSlider;
     juce::ToggleButton invertSusToggle;
     juce::TextEditor ccEditor;
@@ -393,6 +408,10 @@ public:
         };
         addAndMakeVisible(includeAudioToggle);
 
+        clickOnMainToggle.setButtonText("Allow Click on the main output when IEM is unavailable (headphone practice)");
+        clickOnMainToggle.onClick = [this] { editingSetup.audio.clickOnMain = clickOnMainToggle.getToggleState(); };
+        addAndMakeVisible(clickOnMainToggle);
+
 #if JUCE_MAC
         captureAudioBtn.setButtonText("CAPTURE CURRENT COREAUDIO");
         captureAudioBtn.setTooltip("Saves your currently active CoreAudio output/input devices (including Aggregate Devices), sample rate, buffer size, and FOH/IEM output channels into this setup.");
@@ -403,7 +422,9 @@ public:
         Fanfare::setButtonRole(captureAudioBtn, Fanfare::ButtonRole::Standard);
         captureAudioBtn.onClick = [this] {
             if (callbacks.captureCurrentAudio) {
+                const bool clickOnMain = editingSetup.audio.clickOnMain;
                 editingSetup.audio = callbacks.captureCurrentAudio();
+                editingSetup.audio.clickOnMain = clickOnMain;
                 editingSetup.audio.includeAudio = true;
                 includeAudioToggle.setToggleState(true, juce::dontSendNotification);
                 audioAvailCache.clear();
@@ -545,13 +566,14 @@ public:
         r.removeFromTop(10);
 
         // Audio / ASIO card at bottom of right pane
-        audioCardRect = r.removeFromBottom(96);
+        audioCardRect = r.removeFromBottom(120);
         auto audioInner = audioCardRect.reduced(10, 8);
         auto audioTop = audioInner.removeFromTop(24);
         audioHeader.setBounds(audioTop.removeFromLeft(audioTop.getWidth() - 210));
         captureAudioBtn.setBounds(audioTop);
         audioInner.removeFromTop(4);
         includeAudioToggle.setBounds(audioInner.removeFromTop(22));
+        clickOnMainToggle.setBounds(audioInner.removeFromTop(22));
         audioInner.removeFromTop(4);
         audioSummaryLbl.setBounds(audioInner);
         r.removeFromBottom(10);
@@ -618,6 +640,7 @@ private:
     }
 
     void loadEditingSetupIntoUI() {
+        clickOnMainToggle.setToggleState(editingSetup.audio.clickOnMain, juce::dontSendNotification);
         nameEditor.setText(editingSetup.name, false);
         descEditor.setText(editingSetup.description, false);
         int artId = 1;
@@ -834,12 +857,23 @@ private:
             Fanfare::setButtonRole(row->tweakBtn, hasCond ? Fanfare::ButtonRole::Primary
                                                           : Fanfare::ButtonRole::Standard);
             row->tweakBtn.onClick = [this, i, btn = &row->tweakBtn] {
+                const auto setupId = editingSetup.id;
+                juce::Component::SafePointer<StageSetupModalComponent> safe(this);
                 auto content = std::make_unique<DeviceConditioningPopover>(
                     editingSetup.bindings[i],
-                    [this, i](const DeviceAliasBinding& updated) {
-                        if (i < editingSetup.bindings.size()) {
-                            editingSetup.bindings[i] = updated;
-                            rebuildAliasRows();
+                    [safe, setupId](const DeviceAliasBinding& updated) {
+                        if (safe == nullptr || safe->editingSetup.id != setupId)
+                            return;
+                        for (auto& binding : safe->editingSetup.bindings) {
+                            if (!binding.aliasName.equalsIgnoreCase(updated.aliasName))
+                                continue;
+                            binding.missing = updated.missing;
+                            binding.forceChannel = updated.forceChannel;
+                            binding.transposeSemis = updated.transposeSemis;
+                            binding.invertSustain = updated.invertSustain;
+                            binding.ccRemaps = updated.ccRemaps;
+                            safe->scheduleRebuildAliasRows();
+                            break;
                         }
                     });
                 juce::CallOutBox::launchAsynchronously(
@@ -962,7 +996,7 @@ private:
     juce::OwnedArray<AliasRowComp> aliasRows;
 
     juce::Label audioHeader, audioSummaryLbl;
-    juce::ToggleButton includeAudioToggle;
+    juce::ToggleButton includeAudioToggle, clickOnMainToggle;
     juce::TextButton captureAudioBtn;
 
     juce::TextButton helpGuideBtn, saveBtn, activateBtn;

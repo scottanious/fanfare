@@ -2335,6 +2335,32 @@ void MainComponent::showBackupKeyboardDialog() {
       this);
 }
 
+void MainComponent::refreshStageOutputRouting() {
+  const auto setup = Fanfare::StageSetupManager::getInstance().getActiveSetup();
+  const auto& audio = setup.audio;
+  const bool matches = audio.includeAudio && audio.outputDeviceName.isNotEmpty()
+      && deviceManager.getCurrentAudioDevice() != nullptr
+      && (audio.deviceTypeName.isEmpty() || deviceManager.getCurrentAudioDeviceType() == audio.deviceTypeName)
+      && deviceManager.getAudioDeviceSetup().outputDeviceName == audio.outputDeviceName;
+  engine.setStageOutputRouting(matches, audio.fohOutputOffset, audio.iemOutputOffset,
+                               audio.clickOnMain);
+}
+
+void MainComponent::changeOutputPair(bool forFoh, int channel) {
+  refreshStageOutputRouting();
+  if (engine.stageOwnsOutputPairs()) {
+    auto& stage = Fanfare::StageSetupManager::getInstance();
+    auto setup = stage.getActiveSetup();
+    (forFoh ? setup.audio.fohOutputOffset : setup.audio.iemOutputOffset) = channel;
+    stage.updateSetup(setup);
+    refreshStageOutputRouting();
+  } else if (forFoh) {
+    engine.setFohOutputOffset(channel);
+  } else {
+    engine.setIemOutputOffset(channel);
+  }
+}
+
 void MainComponent::applyStageSetup(const Fanfare::StageSetupProfile &setup) {
   refreshSlotMidiDeviceRouting();
 
@@ -2442,8 +2468,6 @@ void MainComponent::applyStageSetup(const Fanfare::StageSetupProfile &setup) {
       }
 
       if (err.isEmpty()) {
-        engine.setFohOutputOffset(setup.audio.fohOutputOffset);
-        engine.setIemOutputOffset(setup.audio.iemOutputOffset);
         captureDesiredAudioSetup();
         saveAudioSettings();
         juce::String note = "Audio: " + setup.audio.outputDeviceName;
@@ -2462,6 +2486,7 @@ void MainComponent::applyStageSetup(const Fanfare::StageSetupProfile &setup) {
     }
   }
 
+  refreshStageOutputRouting();
   showSongStatus(toast);
 }
 
