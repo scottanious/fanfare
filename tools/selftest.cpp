@@ -24,6 +24,7 @@
 #include "SamplerDragPayloads.h"
 #include "StageKeyboardDock.h"
 #include "StageSetupManager.h"
+#include "SetlistManager.h"
 #include "OutOfProcessPluginScanner.h"
 #include "PluginQuarantine.h"
 #include "RigBuilder.h"
