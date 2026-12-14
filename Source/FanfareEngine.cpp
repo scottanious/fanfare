@@ -2,6 +2,7 @@
 // FanfareEngine.h mechanically (see nov8mistral.md). Hot path (processAudio)
 // and small inline getters remain in the header.
 #include "FanfareEngine.h"
+#include "StageSetupManager.h"
 #include "AppSettings.h"
 #include "OutOfProcessPluginScanner.h"
 #include "StripStateLive.h"
@@ -64,14 +65,14 @@ FanfareEngine::FanfareEngine()
     slots.clear();
     for (int i = 0; i < FanfareConstants::kNumSlots; ++i) {
       if (i == 0) {
-        slots.push_back(std::make_unique<RackSlot>("Monitor In"));
+        slots.push_back(std::make_unique<RackSlot>("Monitor In", i));
         slots.back()->setInputChannelIndex(0); // Hardware In 1
       } else if (i == 1) {
-        slots.push_back(std::make_unique<RackSlot>("Keyboard"));
+        slots.push_back(std::make_unique<RackSlot>("Keyboard", i));
         slots.back()->setInputChannelIndex(FanfareConstants::kKeyboardInputChannel); // Hardware In 11
       } else {
         slots.push_back(
-            std::make_unique<RackSlot>("Slot " + juce::String(i)));
+            std::make_unique<RackSlot>("Slot " + juce::String(i), i));
       }
     }
 
@@ -276,9 +277,13 @@ void FanfareEngine::loadScene(int index)
       slot->setTransposeSemitones(st.transposeSemitones);
       slot->setNoteRange(st.lowNote, st.highNote);
       if (st.hasMidiCcState) {
-        slot->setFohCC(st.fohCC);
-        slot->setIemCC(st.iemCC);
-        slot->setMuteCC(st.muteCC);
+        auto& stage = Fanfare::StageSetupManager::getInstance();
+        if (!stage.getControl(Fanfare::StageControl::foh, (int)i))
+          slot->setFohCC(st.fohCC);
+        if (!stage.getControl(Fanfare::StageControl::iem, (int)i))
+          slot->setIemCC(st.iemCC);
+        if (!stage.getControl(Fanfare::StageControl::mute, (int)i))
+          slot->setMuteCC(st.muteCC);
         slot->setMidiChannelOverride(st.midiChannelOverride);
         slot->setMidiInputDevices(st.midiInputDevices);
         slot->setSharedSustain(st.sharedSustain);
