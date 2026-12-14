@@ -61,44 +61,12 @@ public:
 
         saveBtn.setButtonText("SAVE");
         setButtonRole(saveBtn, ButtonRole::Standard);
-        saveBtn.onClick = [this] {
-            fileChooser = std::make_unique<juce::FileChooser>(
-                "Save Setlist",
-                RigLibrary::getSongsDirectory(),
-                "*.orsetlist");
-            juce::Component::SafePointer<SetlistPanel> safeThis(this);
-            fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [safeThis](const juce::FileChooser& fc) {
-                    if (safeThis == nullptr)
-                        return;
-                    auto file = fc.getResult();
-                    if (file != juce::File{}) {
-                        if (file.getFileExtension().isEmpty())
-                            file = file.withFileExtension(".orsetlist");
-                        SetlistManager::getInstance().saveSetlist(file);
-                    }
-                });
-        };
+        saveBtn.onClick = [this] { chooseSave(); };
         addAndMakeVisible(saveBtn);
 
-        loadBtn.setButtonText("LOAD");
+        loadBtn.setButtonText("OPEN");
         setButtonRole(loadBtn, ButtonRole::Standard);
-        loadBtn.onClick = [this] {
-            fileChooser = std::make_unique<juce::FileChooser>(
-                "Load Setlist",
-                RigLibrary::getSongsDirectory(),
-                "*.orsetlist");
-            juce::Component::SafePointer<SetlistPanel> safeThis(this);
-            fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [safeThis](const juce::FileChooser& fc) {
-                    if (safeThis == nullptr)
-                        return;
-                    auto file = fc.getResult();
-                    if (file.existsAsFile()) {
-                        SetlistManager::getInstance().loadSetlist(file);
-                    }
-                });
-        };
+        loadBtn.onClick = [this] { chooseLoad(); };
         addAndMakeVisible(loadBtn);
 
         clearBtn.setButtonText("CLEAR");
@@ -118,6 +86,40 @@ public:
     std::function<void()> onAddCurrentRequested;
     std::function<void(const juce::File&, int)> onLoadSetupRequested;
 
+    void chooseSave() {
+        const auto current = SetlistManager::getInstance().getCurrentSetlistFile();
+        fileChooser = std::make_unique<juce::FileChooser>(
+            "Save Setlist", current != juce::File{} ? current : RigLibrary::getSetsDirectory(),
+            "*.orsetlist");
+        juce::Component::SafePointer<SetlistPanel> safeThis(this);
+        fileChooser->launchAsync(juce::FileBrowserComponent::saveMode |
+                                     juce::FileBrowserComponent::canSelectFiles |
+                                     juce::FileBrowserComponent::warnAboutOverwriting,
+            [safeThis](const juce::FileChooser& fc) {
+                if (safeThis == nullptr || fc.getResult() == juce::File{})
+                    return;
+                auto file = fc.getResult();
+                if (!file.hasFileExtension("orsetlist"))
+                    file = file.withFileExtension(".orsetlist");
+                if (!SetlistManager::getInstance().saveSetlist(file))
+                    safeThis->showFileError("Could not save the setlist.");
+            });
+    }
+
+    void chooseLoad() {
+        fileChooser = std::make_unique<juce::FileChooser>(
+            "Open Setlist or Import Queue Map", RigLibrary::getSetsDirectory(),
+            "*.orsetlist;*.orset;*.json");
+        juce::Component::SafePointer<SetlistPanel> safeThis(this);
+        fileChooser->launchAsync(juce::FileBrowserComponent::openMode |
+                                     juce::FileBrowserComponent::canSelectFiles,
+            [safeThis](const juce::FileChooser& fc) {
+                if (safeThis != nullptr && fc.getResult() != juce::File{}
+                    && !SetlistManager::getInstance().loadSetlist(fc.getResult()))
+                    safeThis->showFileError("This file does not contain a setlist or queue map.");
+            });
+    }
+
     void paintOverChildren(juce::Graphics& g) override {
         if (SetlistManager::getInstance().getSetupsSnapshot().isEmpty()) {
             const auto& t = ThemeManager::getInstance().active();
@@ -125,7 +127,7 @@ public:
             if (!area.isEmpty()) {
                 g.setFont(BoutiqueLookAndFeel::uiFont(12.0f, false));
                 g.setColour(t.textFaint);
-                g.drawFittedText("Setlist is empty.\nClick ADD CUR or drag songs from the library here.",
+                g.drawFittedText("Setlist is empty.\nUse + Song to add the current song, or drag songs here.",
                                  area, juce::Justification::centred, 3);
             }
         }
@@ -148,7 +150,7 @@ public:
 
         const auto& t = ThemeManager::getInstance().active();
         int activeIdx = SetlistManager::getInstance().getActiveIndex();
-        const bool isLive = (row == activeIdx);
+        const bool isLive = row == activeIdx && setups[row] == SetlistManager::getInstance().getPlayingFile();
 
         if (isLive) {
             g.fillAll(t.foh.withAlpha(t.dark ? 0.18f : 0.14f));
@@ -224,6 +226,11 @@ public:
     }
 
 private:
+    void showFileError(const juce::String& message) {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                              "Setlist", message);
+    }
+
     juce::ListBox listBox;
     juce::TextButton addBtn, removeBtn, moveUpBtn, moveDownBtn;
     juce::TextButton loadBtn, saveBtn, clearBtn;
