@@ -2503,18 +2503,13 @@ void MainComponent::applyStageSetup(const Fanfare::StageSetupProfile &setup) {
 }
 
 void MainComponent::reviewLegacyStageMixerControls() {
-  if (!engine.needsLegacyMixerReview())
+  const auto conflicts = engine.getLegacyMixerConflicts();
+  if (conflicts.empty())
     return;
   auto& stage = Fanfare::StageSetupManager::getInstance();
   const auto setup = stage.getActiveSetup();
   const auto file = currentRigFile;
   if (!reviewedStageMixerSongs.emplace(setup.id, file.getFullPathName()).second)
-    return;
-  auto conflicts = engine.getSongMixerControls();
-  conflicts.erase(std::remove_if(conflicts.begin(), conflicts.end(), [&](const auto& item) {
-    return !stage.getControl(item.action, item.strip).has_value();
-  }), conflicts.end());
-  if (conflicts.empty())
     return;
   juce::Component::SafePointer<MainComponent> safe(this);
   juce::AlertWindow::showAsync(juce::MessageBoxOptions()

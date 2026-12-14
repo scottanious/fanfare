@@ -1910,7 +1910,7 @@ void FanfareEngine::applyRig(const juce::var &song)
     applyMasterEffects(rig);
 
     // Channels
-    legacyMixerReview = false;
+    legacyMixerConflicts.clear();
     if (auto *chanArr = rig.getProperty("channels", juce::var()).getArray()) {
       int numSlots = (int)slots.size();
       int numNodes = chanArr->size();
@@ -1977,7 +1977,8 @@ void FanfareEngine::applyRig(const juce::var &song)
           const int saved = v.getProperty(property, RackSlot::kInheritMixerCc);
           const auto shared = stage.getControl(action, i);
           const int resolved = stage.resolveLegacyMixerCC(saved, explicitScopes, shared);
-          legacyMixerReview |= !explicitScopes && resolved >= 0 && shared.has_value();
+          if (!explicitScopes && resolved >= 0 && shared)
+            legacyMixerConflicts.push_back({action, i, {}, saved});
           return resolved;
         };
         s->setFohCC(mixerCC(StageControl::foh, "fohCC"));
