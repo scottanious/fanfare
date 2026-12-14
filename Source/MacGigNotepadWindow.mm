@@ -9,12 +9,45 @@ NSWindow* getNativeWindow(juce::Component& component) {
 
     return nil;
 }
+
+NSRect workAreaFor(NSWindow* window) {
+    NSScreen* screen = window.screen ?: NSScreen.mainScreen;
+    if (screen == nil)
+        return NSZeroRect;
+
+    auto workArea = screen.visibleFrame;
+    if ([NSScreen screensHaveSeparateSpaces] || screen == NSScreen.screens.firstObject) {
+        // Also reserve title-bar clearance when the menu bar is auto-hidden.
+        const auto menuBottom = NSMaxY(screen.frame) - NSStatusBar.systemStatusBar.thickness;
+        workArea.size.height = juce::jmin(NSMaxY(workArea), menuBottom) - NSMinY(workArea);
+    }
+    return workArea;
+}
+
+void fitWindowToWorkArea(NSWindow* window) {
+    if (window == nil)
+        return;
+    const auto workArea = workAreaFor(window);
+    if (NSIsEmptyRect(workArea))
+        return;
+
+    const auto original = window.frame;
+    auto frame = original;
+    frame.size.width = juce::jmin(NSWidth(frame), NSWidth(workArea));
+    frame.size.height = juce::jmin(NSHeight(frame), NSHeight(workArea));
+    frame.origin.x = juce::jlimit(NSMinX(workArea), NSMaxX(workArea) - NSWidth(frame), NSMinX(original));
+    frame.origin.y = juce::jlimit(NSMinY(workArea), NSMaxY(workArea) - NSHeight(frame),
+                                 NSMaxY(original) - NSHeight(frame));
+    if (!NSEqualRects(frame, original))
+        [window setFrame:frame display:YES];
+}
 }
 
 @interface FanfareNotepadWindowControls : NSObject {
 @public
     NSWindow* window;
     id keyMonitor;
+    id displayObserver;
 @private
     NSRect frameBeforeZoom;
     NSRect zoomedFrame;
@@ -25,20 +58,15 @@ NSWindow* getNativeWindow(juce::Component& component) {
 @implementation FanfareNotepadWindowControls
 
 - (void)zoomToWorkArea:(id)sender {
-    NSScreen* screen = window.screen;
-    if (screen == nil)
+    const auto workArea = workAreaFor(window);
+    if (NSIsEmptyRect(workArea))
         return;
 
-    auto workArea = screen.visibleFrame;
-    if ([NSScreen screensHaveSeparateSpaces] || screen == NSScreen.screens.firstObject) {
-        // Keep the title bar below the menu even when the menu bar auto-hides.
-        const auto menuBottom = NSMaxY(screen.frame) - NSStatusBar.systemStatusBar.thickness;
-        workArea.size.height = juce::jmin(NSMaxY(workArea), menuBottom) - NSMinY(workArea);
-    }
     if (NSEqualRects(window.frame, zoomedFrame) && NSContainsRect(workArea, frameBeforeZoom)) {
         [window setFrame:frameBeforeZoom display:YES animate:YES];
         zoomedFrame = NSZeroRect;
     } else {
+        fitWindowToWorkArea(window);
         frameBeforeZoom = window.frame;
         [window setFrame:workArea display:YES animate:YES];
         zoomedFrame = window.frame;
@@ -47,7 +75,11 @@ NSWindow* getNativeWindow(juce::Component& component) {
 
 @end
 
-void GigNotepadWindow::installMacWindowControls(juce::Component& owner) {
+void GigNotepadWindow::fitToMacWorkArea() {
+    fitWindowToWorkArea(getNativeWindow(*this));
+}
+
+void GigNotepadWindow::installMacWindowControls() {
     auto* chart = getNativeWindow(*this);
     if (chart == nil)
         return;
@@ -63,7 +95,14 @@ void GigNotepadWindow::installMacWindowControls(juce::Component& owner) {
     zoomButton.target = controls;
     zoomButton.action = @selector(zoomToWorkArea:);
 
-    const juce::Component::SafePointer<juce::Component> mixerOwner(&owner);
+    controls->displayObserver = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                    object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+        if (chart.isVisible && !chart.isMiniaturized)
+            fitWindowToWorkArea(chart);
+    }];
+
+    const auto owner = mixerOwner;
     controls->keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
         handler:^NSEvent*(NSEvent* event) {
             const auto modifiers = event.modifierFlags & (NSEventModifierFlagCommand
@@ -81,7 +120,7 @@ void GigNotepadWindow::installMacWindowControls(juce::Component& owner) {
             if (![key isEqualToString:@"`"] || !chart.isVisible || chart.isMiniaturized)
                 return event;
 
-            auto* mixerComponent = mixerOwner.getComponent();
+            auto* mixerComponent = owner.getComponent();
             auto* mixer = mixerComponent != nullptr ? getNativeWindow(*mixerComponent) : nil;
             if (mixer == nil || !mixer.isVisible || mixer.isMiniaturized)
                 return event;
@@ -91,6 +130,7 @@ void GigNotepadWindow::installMacWindowControls(juce::Component& owner) {
                 return nil;
             }
             if (focused == mixer) {
+                fitWindowToWorkArea(chart);
                 [chart makeKeyAndOrderFront:nil];
                 return nil;
             }
@@ -106,6 +146,8 @@ void GigNotepadWindow::removeMacWindowControls() {
 
     if (controls->keyMonitor != nil)
         [NSEvent removeMonitor:controls->keyMonitor];
+    if (controls->displayObserver != nil)
+        [NSNotificationCenter.defaultCenter removeObserver:controls->displayObserver];
 
     auto* zoomButton = [controls->window standardWindowButton:NSWindowZoomButton];
     zoomButton.target = nil;

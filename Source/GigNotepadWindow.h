@@ -20,7 +20,7 @@ public:
         setContentOwned(new GigNotepadComponent(engine, std::move(openBackingPlayer)), false);
 
 #if JUCE_MAC
-        installMacWindowControls(owner);
+        mixerOwner = &owner;
 #endif
 
         const auto state = Fanfare::AppSettings::getInstance().getString("gigNotepadWindowState");
@@ -40,6 +40,9 @@ public:
     void showWindow() {
         setVisible(true);
         setMinimised(false);
+#if JUCE_MAC
+        fitToMacWorkArea();
+#endif
         toFront(true);
     }
 
@@ -59,10 +62,24 @@ public:
             static_cast<GigNotepadComponent*>(getContentComponent())->prevPdfPage();
     }
 
+#if JUCE_MAC
+protected:
+    void visibilityChanged() override {
+        juce::DocumentWindow::visibilityChanged();
+        if (!isVisible())
+            return;
+        if (macWindowControls == nullptr)
+            installMacWindowControls();
+        fitToMacWorkArea();
+    }
+#endif
+
 private:
 #if JUCE_MAC
-    void installMacWindowControls(juce::Component& owner);
+    void installMacWindowControls();
+    void fitToMacWorkArea();
     void removeMacWindowControls();
+    juce::Component::SafePointer<juce::Component> mixerOwner;
     void* macWindowControls = nullptr;
 #endif
 
