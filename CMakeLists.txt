@@ -193,6 +193,7 @@ set(FANFARE_SHARED_SOURCES
     Source/Synth/SoundFont/ui/NowPlayingThumbResolver.cpp
     Source/Synth/SoundFont/ui/NowPlayingCard.cpp
     $<$<PLATFORM_ID:Darwin>:Source/ClapMacGuiHelper.mm>
+    $<$<PLATFORM_ID:Darwin>:Source/MacGigNotepadWindow.mm>
     $<$<PLATFORM_ID:Darwin>:Source/MacPdfChartViewer.mm>
     Source/Web/OpenRigWebServer.cpp
     Source/Web/PluginMirrorCapture.cpp

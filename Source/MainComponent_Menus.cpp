@@ -362,12 +362,9 @@ void MainComponent::showRigDoctorModal(const juce::File &file) {
 }
 
 void MainComponent::showGigNotepadWindow() {
-  if (gigNotepadWindow != nullptr) {
-    gigNotepadWindow->toFront(true);
-    return;
-  }
-  gigNotepadWindow = std::make_unique<GigNotepadWindow>(
-      engine, [this] { gigNotepadWindow.reset(); });
+  if (gigNotepadWindow == nullptr)
+    gigNotepadWindow = std::make_unique<GigNotepadWindow>(engine, *this);
+  gigNotepadWindow->showWindow();
 }
 
 void MainComponent::hideLoadingOverlay() { loadingOverlay.reset(); }
