@@ -15,6 +15,7 @@
 #include "AppSettings.h"
 #include "OnLoadMidiModal.h"
 #include "CCMappingComponent.h"
+#include "StageControlLearn.h"
 #include "FanfareLogoData.h"
 #include "HelpLauncher.h"
 #include "MainComponent.h"
@@ -1758,6 +1759,12 @@ void MainComponent::showClickPopover() {
       midiModeCombo.setTooltip(
           "Follow CC turns on at 64 and off at 48 or below. Toggle on press flips the click on each new press.");
       midiModeCombo.onChange = [this] {
+        auto& stage = Fanfare::StageSetupManager::getInstance();
+        if (auto shared = stage.getControl(Fanfare::StageControl::click, -1)) {
+          shared->follow = midiModeCombo.getSelectedId() == 2;
+          stage.setControl(stage.getActiveSetupId(), *shared);
+          return;
+        }
         auto &bindings = SetupMidiTriggers::getInstance();
         auto binding = bindings.getTrigger(SetupMidiTriggers::kClickToggleKey);
         if (binding.number >= 0) {
@@ -1769,12 +1776,17 @@ void MainComponent::showClickPopover() {
 
       Fanfare::setButtonRole(midiLearnBtn, Fanfare::ButtonRole::Standard);
       midiLearnBtn.setTooltip(
-          "Press a button or raise a slider past halfway to learn its MIDI CC.");
+          "Click to learn an app-wide CC. Right-click to learn from a Stage Setup device.");
+      midiLearnBtn.addMouseListener(this, false);
       midiLearnBtn.onClick = [this] {
         if (learningMidi) {
           Fanfare::MidiLearnBus::getInstance().disarmIfOwner(this);
           learningMidi = false;
           syncMidiBinding();
+          return;
+        }
+        if (Fanfare::StageSetupManager::getInstance().hasClickControl()) {
+          showStageClickMenu();
           return;
         }
         learningMidi = true;
@@ -1808,8 +1820,11 @@ void MainComponent::showClickPopover() {
       midiClearBtn.onClick = [this] {
         Fanfare::MidiLearnBus::getInstance().disarmIfOwner(this);
         learningMidi = false;
-        SetupMidiTriggers::getInstance().clearTrigger(
-            SetupMidiTriggers::kClickToggleKey);
+        auto& stage = Fanfare::StageSetupManager::getInstance();
+        if (stage.hasClickControl())
+          stage.setControl(stage.getActiveSetupId(), {Fanfare::StageControl::click, -1, {}, -1, 0});
+        else
+          SetupMidiTriggers::getInstance().clearTrigger(SetupMidiTriggers::kClickToggleKey);
         syncMidiBinding();
       };
       addAndMakeVisible(midiClearBtn);
@@ -1866,18 +1881,55 @@ void MainComponent::showClickPopover() {
       if (!bpmSlider.isMouseButtonDown())
         bpmSlider.setValue(eng.getSongClickBpm(), juce::dontSendNotification);
       sigCombo.setSelectedId(clk.getBeatsPerBar(), juce::dontSendNotification);
+      if (learningMidi && !Fanfare::MidiLearnBus::getInstance().isArmedForOwner(this)) {
+        learningMidi = false;
+        syncMidiBinding();
+      }
+    }
+
+    void mouseDown(const juce::MouseEvent& event) override {
+      if (event.eventComponent == &midiLearnBtn && event.mods.isPopupMenu())
+        showStageClickMenu();
+    }
+
+    void showStageClickMenu() {
+      const auto setup = Fanfare::StageSetupManager::getInstance().getActiveSetup();
+      juce::PopupMenu menu;
+      menu.addSectionHeader("Learn for " + setup.name);
+      menu.addSubMenu("Choose MIDI input role", Fanfare::stageControlSourceMenu(setup, 1));
+      juce::Component::SafePointer<ClickPopoverComp> safe(this);
+      menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&midiLearnBtn),
+          [safe, setup](int result) {
+            if (safe == nullptr || result <= 0)
+              return;
+            safe->learningMidi = true;
+            safe->midiLearnBtn.setButtonText("Press/raise");
+            Fanfare::learnStageControl(*safe.getComponent(), setup, result - 1,
+                Fanfare::StageControl::click, -1, "Click Start/Stop",
+                [safe](bool) {
+                  if (safe != nullptr) {
+                    safe->learningMidi = false;
+                    safe->syncMidiBinding();
+                  }
+                }, safe->midiModeCombo.getSelectedId() == 2);
+          });
     }
 
     void syncMidiBinding() {
-      const auto t = SetupMidiTriggers::getInstance().getTrigger(
-          SetupMidiTriggers::kClickToggleKey);
-      const bool bound = (t.number >= 0);
-      auto bindingText = t.toString();
-      if (bound && t.channel > 0)
-        bindingText += " / Ch " + juce::String(t.channel);
-      midiBindingLbl.setText(bound ? bindingText : "Not set",
-                            juce::dontSendNotification);
+      const auto stage = Fanfare::StageSetupManager::getInstance().getControl(Fanfare::StageControl::click, -1);
+      const auto t = SetupMidiTriggers::getInstance().getTrigger(SetupMidiTriggers::kClickToggleKey);
+      const bool bound = stage.has_value() || t.number >= 0;
+      auto bindingText = stage ? "CC " + juce::String(stage->cc) : t.toString();
+      const int channel = stage ? stage->channel : t.channel;
+      if (bound && channel > 0)
+        bindingText += " / Ch " + juce::String(channel);
+      if (stage)
+        bindingText += " / Stage Setup";
+      midiBindingLbl.setText(bound ? bindingText : "Not set", juce::dontSendNotification);
+      midiBindingLbl.setTooltip(stage ? stage->role : "App-wide MIDI binding");
       midiClearBtn.setEnabled(bound);
+      midiModeCombo.setSelectedId((stage ? stage->follow : t.followCcValue) ? 2 : 1,
+                                  juce::dontSendNotification);
       if (!learningMidi) {
         midiLearnBtn.setButtonText("Learn");
         Fanfare::setButtonRole(midiLearnBtn, Fanfare::ButtonRole::Standard);

@@ -3642,6 +3642,36 @@ void runSoundFontSlotTests(CheckFn&& check) {
         check(sm.isUnresolvedAlias("@Missing Role") && !sm.isUnresolvedAlias("Legacy Raw Board"),
               "StageSetups: unresolved aliases are flagged while raw physical names pass through");
 
+        using Fanfare::StageControl;
+        using Fanfare::StageControlEdge;
+        check(sm.setControl("s-1board", {StageControl::mute, 1, "Control Surface", 32, 2}),
+              "Stage mixer bindings are saved against a setup role");
+        check(!sm.setControl("s-1board", {StageControl::foh, 1, "Control Surface", 32, 2}),
+              "Stage mixer rejects an already bound physical control");
+        int presses = 0, releases = 0;
+        const auto dispatch = [&](const juce::String& device, int channel, int value) {
+            return sm.dispatchControl(device, channel, 32, value,
+                [&](const auto& binding, int, StageControlEdge edge) {
+                    if (binding.action != StageControl::mute || binding.strip != 1)
+                        return false;
+                    presses += edge == StageControlEdge::press;
+                    releases += edge == StageControlEdge::release;
+                    return true;
+                });
+        };
+        check(!dispatch("Yamaha CK88", 2, 127) && !dispatch("M-VAVE SMC-Mixer", 1, 127)
+                  && dispatch("M-VAVE SMC-Mixer", 2, 65) && dispatch("M-VAVE SMC-Mixer", 2, 127)
+                  && dispatch("M-VAVE SMC-Mixer", 2, 55) && dispatch("M-VAVE SMC-Mixer", 2, 0)
+                  && dispatch("M-VAVE SMC-Mixer", 2, 127) && presses == 2 && releases == 1,
+              "Stage mixer matches the physical source and channel and toggles once per press");
+        const auto updated = sm.toJsonVar();
+        check(sm.fromJsonVar(updated) && sm.getControl(StageControl::mute, 1).has_value(),
+              "Stage bindings survive profile export and import");
+        sm.setActiveSetupById("s-2board");
+        check(!sm.getControl(StageControl::mute, 1)
+                  && !dispatch("M-VAVE SMC-Mixer", 2, 127),
+              "Switching Stage Setups also switches the active control bindings");
+
         sm.fromJsonVar(savedBackup);
     }
 

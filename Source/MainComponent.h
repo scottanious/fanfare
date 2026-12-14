@@ -797,7 +797,7 @@ private:
       int ccVal = msg.getControllerValue();
       int channel = msg.getChannel();
 
-      if (Fanfare::MidiLearnBus::getInstance().handleMidiCC(ccNum, ccVal, channel)) {
+      if (Fanfare::MidiLearnBus::getInstance().handleMidiCC(ccNum, ccVal, channel, srcDevName)) {
         return; // Intercepted by learn mode
       }
     }
@@ -864,9 +864,55 @@ private:
       int ccNum = msg.getControllerNumber();
       int channel = msg.getChannel();
       int value = msg.getControllerValue();
+      auto& stage = Fanfare::StageSetupManager::getInstance();
+      std::optional<bool> stageClickState;
+      bool toggleStageClick = false;
+      const bool consumed = stage.dispatchControl(srcDevName, channel, ccNum, value,
+          [this, &toggleStageClick, &stageClickState](const auto& binding, int ccValue, Fanfare::StageControlEdge edge) {
+            using Fanfare::StageControl;
+            const bool pressed = edge == Fanfare::StageControlEdge::press;
+            if (binding.action == StageControl::click) {
+              if (binding.follow && edge != Fanfare::StageControlEdge::none)
+                stageClickState = pressed;
+              else if (!binding.follow)
+                toggleStageClick = pressed;
+              return true;
+            }
+            if (!juce::isPositiveAndBelow(binding.strip, engine.getActiveSlotLimit()))
+              return false;
+            auto* slot = engine.getSlot(binding.strip);
+            if (binding.action == StageControl::foh && slot->getFohCC() == RackSlot::kInheritMixerCc) {
+              slot->setFohLevel(ccValue / 127.0f);
+              return true;
+            }
+            if (binding.action == StageControl::iem && slot->getIemCC() == RackSlot::kInheritMixerCc) {
+              slot->setIemLevel(ccValue / 127.0f);
+              return true;
+            }
+            if (binding.action == StageControl::mute && slot->getMuteCC() == RackSlot::kInheritMixerCc) {
+              if (pressed)
+                slot->setBypass(!slot->isBypassed());
+              return true;
+            }
+            return false;
+          });
+      if (toggleStageClick || stageClickState.has_value()) {
+        juce::Component::SafePointer<MainComponent> safeThis(this);
+        juce::MessageManager::callAsync([safeThis, stageClickState] {
+          if (safeThis == nullptr)
+            return;
+          if (stageClickState)
+            safeThis->setIemClickTrackEnabled(*stageClickState);
+          else
+            safeThis->toggleIemClickTrack();
+        });
+      }
+      if (consumed)
+        return;
+
       auto &triggers = SetupMidiTriggers::getInstance();
       auto clickTrigger = triggers.getTrigger(SetupMidiTriggers::kClickToggleKey);
-      if (!clickTrigger.isProgramChange && clickTrigger.number == ccNum &&
+      if (!stage.hasClickControl() && !clickTrigger.isProgramChange && clickTrigger.number == ccNum &&
           (clickTrigger.channel == 0 || clickTrigger.channel == channel)) {
         const bool isPress = ccEdge == SetupMidiTriggers::CcEdge::press;
         const bool isRelease = ccEdge == SetupMidiTriggers::CcEdge::release;
