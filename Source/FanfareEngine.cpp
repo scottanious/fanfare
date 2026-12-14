@@ -1973,13 +1973,26 @@ void FanfareEngine::applyRig(const juce::var &song)
         using Fanfare::StageControl;
         auto& stage = Fanfare::StageSetupManager::getInstance();
         const bool explicitScopes = (bool)v.getProperty("stageMixerScopes", false);
+        const auto inputs = readMidiInputDevicesProp(v);
+        const int songMidiChannel = v.getProperty("midiChannel", -1);
         const auto mixerCC = [&](StageControl action, const char* property) {
           const int saved = v.getProperty(property, RackSlot::kInheritMixerCc);
+          if (explicitScopes || saved < 0)
+            return saved;
           const auto shared = stage.getControl(action, i);
-          const int resolved = stage.resolveLegacyMixerCC(saved, explicitScopes, shared);
-          if (!explicitScopes && resolved >= 0 && shared)
-            legacyMixerConflicts.push_back({action, i, {}, saved});
-          return resolved;
+          if (!shared)
+            return saved;
+          const bool channelMatches = songMidiChannel <= 0 || shared->channel == 0
+                                     || songMidiChannel == shared->channel;
+          const auto sharedSource = stage.resolveDeviceName(
+              Fanfare::StageSetupManager::toAliasToken(shared->role));
+          bool sourceMatches = inputs.isEmpty() || inputs.contains(sharedSource, true);
+          for (const auto& input : inputs)
+            sourceMatches |= sharedSource.isNotEmpty() && stage.resolveDeviceName(input).equalsIgnoreCase(sharedSource);
+          if (sourceMatches && channelMatches && shared->cc == saved)
+            return RackSlot::kInheritMixerCc;
+          legacyMixerConflicts.push_back({action, i, {}, saved});
+          return saved;
         };
         s->setFohCC(mixerCC(StageControl::foh, "fohCC"));
         s->setIemCC(mixerCC(StageControl::iem, "iemCC"));
@@ -1987,7 +2000,7 @@ void FanfareEngine::applyRig(const juce::var &song)
         s->setSwapPair(v.getProperty("swapCC", -1), v.getProperty("swapA", -1),
                        v.getProperty("swapB", -1));
         s->setMidiChannelOverride(v.getProperty("midiChannel", -1));
-        s->setMidiInputDevices(readMidiInputDevicesProp(v));
+        s->setMidiInputDevices(inputs);
         s->setSharedSustain((bool)v.getProperty("sharedSustain", false));
         int tgt = v.getProperty("outputTarget", -1);
         if (tgt >= 0 && tgt < 100 && tgt <= i)
