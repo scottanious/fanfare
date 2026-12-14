@@ -874,10 +874,22 @@ public:
         const auto initial = currentFile.existsAsFile()
             ? currentFile : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         fileChooser = std::make_unique<juce::FileChooser>(
-            "Select PDF Chart / Lead Sheet", initial, "*.pdf");
+            "Select PDF Chart / Lead Sheet", initial, "*.pdf", true, false, this);
         juce::Component::SafePointer<GigNotepadComponent> safeThis(this);
+        auto* topLevelWindow = dynamic_cast<juce::TopLevelWindow*>(getTopLevelComponent());
+        juce::Component::SafePointer<juce::TopLevelWindow> window(
+            topLevelWindow != nullptr && topLevelWindow->isVisible() ? topLevelWindow : nullptr);
         fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [safeThis, targetTab, context, relocating](const juce::FileChooser& fc) {
+            [safeThis, window, targetTab, context, relocating](const juce::FileChooser& fc) {
+                // The native panel can leave the floating Notepad behind the mixer.
+                // Restore it after the panel has finished dismissing.
+                if (window != nullptr)
+                    juce::MessageManager::callAsync([window] {
+                        if (window != nullptr) {
+                            window->setVisible(true);
+                            window->toFront(true);
+                        }
+                    });
                 if (safeThis == nullptr || safeThis->attachmentContext != context
                     || safeThis->activeTab != targetTab || targetTab >= (int)safeThis->tabs.size())
                     return;
