@@ -736,6 +736,7 @@ bool MainComponent::saveRigToFile(const juce::File &targetFile) {
   SaveHistory::recordSave(file);
   if (Fanfare::RigSerializer::save(file, json)) {
     currentRigFile = file;
+    Fanfare::SetlistManager::getInstance().setPlayingFile(file);
     rememberLastSong(file);
     setupNameLabel.setText(file.getFileNameWithoutExtension(),
                            juce::dontSendNotification);

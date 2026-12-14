@@ -14,6 +14,10 @@ class SetlistPanel : public juce::Component,
                      public juce::ChangeListener {
 public:
     SetlistPanel() {
+        listName.setJustificationType(juce::Justification::centredLeft);
+        listName.setFont(BoutiqueLookAndFeel::uiFont(13.0f, true));
+        addAndMakeVisible(listName);
+        updateListName();
         listBox.setModel(this);
         listBox.setRowHeight(24);
         listBox.setColour(juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
@@ -134,6 +138,7 @@ public:
     }
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override {
+        updateListName();
         listBox.updateContent();
         listBox.repaint();
         repaint();
@@ -171,9 +176,10 @@ public:
                    6, 0, 20, height, juce::Justification::centredLeft, false);
 
         // Song title
-        juce::String name = setups[row].getFileNameWithoutExtension();
+        const bool missing = !setups[row].existsAsFile();
+        juce::String name = setups[row].getFileNameWithoutExtension() + (missing ? " (Missing)" : "");
         g.setFont(BoutiqueLookAndFeel::uiFont(13.0f, isLive || isSelected));
-        g.setColour(isLive ? t.foh : t.text);
+        g.setColour(missing ? t.danger : isLive ? t.foh : t.text);
         g.drawText(name, 28, 0, width - (isLive ? 68 : 34), height,
                    juce::Justification::centredLeft, true);
 
@@ -206,6 +212,7 @@ public:
 
     void resized() override {
         auto b = getLocalBounds().reduced(4);
+        listName.setBounds(b.removeFromTop(23).reduced(4, 0));
 
         auto controlRow = b.removeFromBottom(26);
         int w1 = controlRow.getWidth();
@@ -231,6 +238,13 @@ private:
                                               "Setlist", message);
     }
 
+    void updateListName() {
+        const auto file = SetlistManager::getInstance().getCurrentSetlistFile();
+        listName.setText(file == juce::File{} ? "Untitled setlist" : file.getFileNameWithoutExtension(),
+                         juce::dontSendNotification);
+    }
+
+    juce::Label listName;
     juce::ListBox listBox;
     juce::TextButton addBtn, removeBtn, moveUpBtn, moveDownBtn;
     juce::TextButton loadBtn, saveBtn, clearBtn;
