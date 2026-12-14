@@ -1684,9 +1684,13 @@ void FanfareEngine::applyStageRoomEffects(const juce::var& room) {
           chainNodes.add(juce::var());
         }
       }
-      st->setProperty("chain", chainNodes);
-      if (s->linkedProcessing.isLinked())
-        st->setProperty("processingLink", s->linkedProcessing.save(stripSettings, chainNodes));
+      if (s->linkedProcessing.isLinked()) {
+        const auto chain = s->linkedProcessing.retainUnavailableAudioUnits(chainNodes);
+        st->setProperty("chain", chain);
+        st->setProperty("processingLink", s->linkedProcessing.save(stripSettings, chain));
+      } else {
+        st->setProperty("chain", chainNodes);
+      }
       channelNodes.add(juce::var(st));
     }
     rig->setProperty("channels", channelNodes);
@@ -2156,6 +2160,10 @@ void FanfareEngine::applyRig(const juce::var &song)
                                        moDev, midiOutputNameForIdentifier(moDev));
               } else {
                 loadPluginFromVarSmart(i, p, pv, true);
+                if (s->linkedProcessing.isLinked() && Fanfare::LinkedStripProcessing::isEffect(pv)) {
+                  auto* loaded = s->getPluginInstance(p);
+                  s->linkedProcessing.observeAppliedAudioUnit(p, loaded ? getPluginVar(loaded) : juce::var{});
+                }
                 s->clearChainSlotMidiOut(p); // plugin replaces any midi-out/synth/fm/b3 config
                 s->clearChainSlotSynth(p);
                 s->clearChainSlotFm(p);
@@ -2681,7 +2689,15 @@ Fanfare::SongSlot FanfareEngine::exportSlot(int slotIdx)
 
     if (s->linkedProcessing.isLinked()) {
       const auto chain = Fanfare::RigSerializer::serializeStripVar(songSlot).getProperty("chain", juce::var{});
-      songSlot.processingLink = s->linkedProcessing.save(songSlot.strip, chain);
+      const auto withUnavailable = s->linkedProcessing.retainUnavailableAudioUnits(chain);
+      songSlot.processingLink = s->linkedProcessing.save(songSlot.strip, withUnavailable);
+      if (s->linkedProcessing.hasUnavailableAudioUnits()) {
+        auto* object = new juce::DynamicObject();
+        object->setProperty("chain", withUnavailable);
+        Fanfare::SongSlot recovered;
+        if (Fanfare::RigSerializer::parseStripVar(juce::var(object), recovered))
+          songSlot.chain = std::move(recovered.chain);
+      }
     }
     songSlot.visibleChainSlots = s->getVisibleChainSlots();
     return songSlot;
@@ -2947,10 +2963,11 @@ void FanfareEngine::importSlot(int slotIdx, const Fanfare::SongSlot& songSlot)
 bool FanfareEngine::applyLinkedStripProcessing(int slotIdx, const juce::File& file,
                                                bool newLink, bool resetOverrides)
 {
-    auto* slot = getSlot(slotIdx);
-    const auto preset = Fanfare::LinkedStripProcessing::readPresetFile(file);
-    if (slot == nullptr || !preset.isObject())
+    using Link = Fanfare::LinkedStripProcessing;
+    const auto preset = Link::readPresetFile(file);
+    if (!juce::isPositiveAndBelow(slotIdx, getNumSlots()) || !preset.isObject())
       return false;
+    auto* slot = getSlot(slotIdx);
 
     const auto songSlot = exportSlot(slotIdx);
     const auto chain = Fanfare::RigSerializer::serializeStripVar(songSlot).getProperty("chain", juce::var{});
@@ -2983,22 +3000,25 @@ bool FanfareEngine::applyLinkedStripProcessing(int slotIdx, const juce::File& fi
     if (!quietWindow.acquired())
       return false;
     juce::ScopedLock sl(lock);
-    for (int i = 0; i < RackSlot::kMaxChainSlots; ++i) {
-      using Link = Fanfare::LinkedStripProcessing;
-      const auto before = Link::entryAt(chain, i);
-      const auto after = Link::entryAt(resolved.chain, i);
-      if (Link::sameEffect(before, after))
-        continue;
-      if (Link::isEffect(after))
-        loadPluginFromVarSmart(slotIdx, i, after, true);
-      else if (Link::isEffect(before))
-        slot->setPluginInChain(i, nullptr, &pendingReapPlugins);
-    }
-    slot->revalidateCCMappings();
     const auto settings = slot->linkedProcessing.restore(link, songSlot.strip, preset);
     slot->linkedProcessing.setAudioUnitBaseline(resolved, preset);
+    bool loadedAll = true;
+    for (int i = 0; i < RackSlot::kMaxChainSlots; ++i) {
+      const auto before = Link::entryAt(chain, i);
+      const auto after = Link::entryAt(resolved.chain, i);
+      if (Link::isEffect(after)) {
+        if (!slot->getPluginInstance(i) || !Link::sameEffect(before, after))
+          loadPluginFromVarSmart(slotIdx, i, after, true);
+        auto* loaded = slot->getPluginInstance(i);
+        slot->linkedProcessing.observeAppliedAudioUnit(i, loaded ? getPluginVar(loaded) : juce::var{});
+        loadedAll = loadedAll && loaded != nullptr;
+      } else if (Link::isEffect(before) && slot->getPluginInstance(i)) {
+        slot->setPluginInChain(i, nullptr, &pendingReapPlugins);
+      }
+    }
+    slot->revalidateCCMappings();
     Fanfare::applyStrip(slot->getStrip(), settings, true, true, true);
-    return true;
+    return loadedAll;
 }
 
 bool FanfareEngine::updateLinkedStripPreset(int slotIdx, const juce::File& file)
@@ -3006,7 +3026,7 @@ bool FanfareEngine::updateLinkedStripPreset(int slotIdx, const juce::File& file)
     using Link = Fanfare::LinkedStripProcessing;
     auto preset = Link::readPresetFile(file);
     auto* object = preset.getDynamicObject();
-    if (object == nullptr)
+    if (!juce::isPositiveAndBelow(slotIdx, getNumSlots()) || object == nullptr)
       return false;
 
     const auto songSlot = exportSlot(slotIdx);
@@ -3017,7 +3037,7 @@ bool FanfareEngine::updateLinkedStripPreset(int slotIdx, const juce::File& file)
       const auto before = Link::entryAt(shared, i);
       const auto after = Link::entryAt(chain, i);
       // Preserve preset instruments and other song-owned chain types.
-      if (before.isObject() && !Link::isEffect(before))
+      if ((before.isObject() && !Link::isEffect(before)) || (after.isObject() && !Link::isEffect(after)))
         continue;
       if (!Link::isEffect(before) && !Link::isEffect(after))
         continue;

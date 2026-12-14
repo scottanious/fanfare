@@ -3629,6 +3629,49 @@ void runSoundFontSlotTests(CheckFn&& check) {
     }
 
     {
+        using Link = Fanfare::LinkedStripProcessing;
+        const auto preset = juce::JSON::parse(R"({
+            "strip": {},
+            "chain": [{"path":"AudioUnit:Effects/aufx,dely,appl","state":"shared-new"}, null,
+                      {"path":"AudioUnit:Effects/aufx,dely,appl","state":"added"}]
+        })");
+        const auto oldChain = juce::JSON::parse(R"([
+            {"path":"AudioUnit:Effects/aufx,dely,appl","state":"saved-old","enabled":false},
+            {"path":"AudioUnit:Synths/aumu,test,appl","state":"instrument"}
+        ])");
+        const auto noOverrides = juce::JSON::parse(R"({"path":"Shared.orstrip","audioUnitOverrides":[]})");
+        const auto stateAt = [](const auto& chain, int i) {
+            return Link::entryAt(chain, i).getProperty("state", "").toString();
+        };
+        auto resolved = Link::resolveAudioUnits(noOverrides, oldChain, preset);
+        check(stateAt(resolved.chain, 0) == "shared-new"
+                  && !(bool)Link::entryAt(resolved.chain, 0).getProperty("enabled", true)
+                  && stateAt(resolved.chain, 1) == "instrument"
+                  && stateAt(resolved.chain, 2) == "added",
+              "Linked AU state follows the preset while song routing and instruments stay local");
+
+        const auto legacy = juce::JSON::parse(R"({"path":"Shared.orstrip"})");
+        auto migrated = Link::resolveAudioUnits(legacy, oldChain, preset);
+        check(migrated.overrides.contains(0) && stateAt(migrated.chain, 0) == "saved-old",
+              "An older linked song keeps its independent AU state when it differs from the preset");
+        const auto missing = Link::resolveAudioUnits(noOverrides, oldChain, {});
+        check(stateAt(missing.chain, 0) == "saved-old", "Missing presets keep the song's saved AU state");
+
+        Link link;
+        Fanfare::ChannelStripSettings strip;
+        link.restore(noOverrides, strip, preset);
+        link.setAudioUnitBaseline(resolved, preset);
+        auto edited = resolved.chain.clone();
+        edited[0].getDynamicObject()->setProperty("state", "song-edit");
+        edited[2] = juce::var{};
+        const auto saved = link.save(strip, edited);
+        const auto restored = Link::resolveAudioUnits(saved, edited, preset);
+        check(restored.overrides.contains(0) && restored.overrides.contains(2)
+                  && stateAt(restored.chain, 0) == "song-edit" && !Link::entryAt(restored.chain, 2).isObject(),
+              "A linked song can override an AU setting or remove a shared AU socket");
+    }
+
+    {
         auto& stage = Fanfare::StageSetupManager::getInstance();
         const auto previous = stage.toJsonVar();
         const auto data = juce::JSON::parse(R"({"activeSetupId":"fx","setups":[{"id":"fx",

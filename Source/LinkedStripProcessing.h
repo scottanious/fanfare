@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StripStateLive.h"
+#include <map>
 
 namespace Fanfare {
 
@@ -202,9 +203,36 @@ public:
     }
 
     void setAudioUnitBaseline(const AudioUnits& effective, const juce::var& preset) {
-        audioUnitBaseline = effective.chain;
+        audioUnitBaseline = effective.chain.clone();
         sharedAudioUnits = preset.getProperty("chain", juce::var{});
         audioUnitOverrides = effective.overrides;
+        unavailableAudioUnits.clear();
+    }
+
+    void observeAppliedAudioUnit(int index, const juce::var& live) {
+        const auto expected = entryAt(audioUnitBaseline, index);
+        if (!isEffect(expected))
+            return;
+        if (isEffect(live) && live.getProperty("path", "") == expected.getProperty("path", ""))
+            audioUnitBaseline[index].getDynamicObject()->setProperty("state", live.getProperty("state", ""));
+        else
+            unavailableAudioUnits.emplace(index, expected);
+    }
+
+    bool hasUnavailableAudioUnits() const { return !unavailableAudioUnits.empty(); }
+
+    juce::var retainUnavailableAudioUnits(const juce::var& liveChain) const {
+        if (unavailableAudioUnits.empty())
+            return liveChain;
+        auto chain = liveChain.clone();
+        for (const auto& [index, saved] : unavailableAudioUnits) {
+            if (entryAt(chain, index).isObject())
+                continue;
+            if (index >= chain.size())
+                chain.resize(index + 1);
+            chain[index] = saved;
+        }
+        return chain;
     }
 
     juce::var save(const ChannelStripSettings& current, const juce::var& liveChain) const {
@@ -230,6 +258,7 @@ public:
 private:
     juce::var audioUnitBaseline, sharedAudioUnits;
     juce::Array<juce::var> audioUnitOverrides;
+    std::map<int, juce::var> unavailableAudioUnits;
 
     static bool same(const juce::var& left, const juce::var& right) {
         if (left.isArray() || right.isArray())
