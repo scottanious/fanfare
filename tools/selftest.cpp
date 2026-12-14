@@ -3626,7 +3626,7 @@ void runSoundFontSlotTests(CheckFn&& check) {
         constexpr int frames = 512;
         eng.prepareToPlay(frames, 48000.0);
         juce::AudioBuffer<float> output(4, frames);
-        auto** channels = output.getArrayOfWritePointers();
+        auto* channels = output.getArrayOfWritePointers();
         float peaks[4]{};
         const auto render = [&](int available) {
             std::fill(std::begin(peaks), std::end(peaks), 0.0f);

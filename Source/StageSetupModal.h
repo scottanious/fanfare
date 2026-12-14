@@ -857,12 +857,23 @@ private:
             Fanfare::setButtonRole(row->tweakBtn, hasCond ? Fanfare::ButtonRole::Primary
                                                           : Fanfare::ButtonRole::Standard);
             row->tweakBtn.onClick = [this, i, btn = &row->tweakBtn] {
+                const auto setupId = editingSetup.id;
+                juce::Component::SafePointer<StageSetupModalComponent> safe(this);
                 auto content = std::make_unique<DeviceConditioningPopover>(
                     editingSetup.bindings[i],
-                    [this, i](const DeviceAliasBinding& updated) {
-                        if (i < editingSetup.bindings.size()) {
-                            editingSetup.bindings[i] = updated;
-                            rebuildAliasRows();
+                    [safe, setupId](const DeviceAliasBinding& updated) {
+                        if (safe == nullptr || safe->editingSetup.id != setupId)
+                            return;
+                        for (auto& binding : safe->editingSetup.bindings) {
+                            if (!binding.aliasName.equalsIgnoreCase(updated.aliasName))
+                                continue;
+                            binding.missing = updated.missing;
+                            binding.forceChannel = updated.forceChannel;
+                            binding.transposeSemis = updated.transposeSemis;
+                            binding.invertSustain = updated.invertSustain;
+                            binding.ccRemaps = updated.ccRemaps;
+                            safe->scheduleRebuildAliasRows();
+                            break;
                         }
                     });
                 juce::CallOutBox::launchAsynchronously(
