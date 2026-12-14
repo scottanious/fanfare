@@ -414,6 +414,7 @@ void MainComponent::loadRigAsync(const juce::File &file,
                   safeThis->resized();
                 }
                 safeThis->showSongStatus("SONG: " + message);
+                safeThis->reviewLegacyStageMixerControls();
 
                 if (!failed.empty()) {
                   safeThis->showMissingPluginsWarning(failed);

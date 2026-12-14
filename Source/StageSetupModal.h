@@ -7,6 +7,7 @@
 
 #include "BoutiqueLookAndFeel.h"
 #include "ButtonRoles.h"
+#include "MidiLearnBus.h"
 #include "FanfareThumbsBinaryData.h"
 #include "StageSetupManager.h"
 #include "ThemeManager.h"
@@ -243,6 +244,7 @@ public:
         std::function<juce::var()> captureRoomEffects;
         std::function<void()> applyRoomEffects;
         std::function<void(const StageSetupProfile&)> activateSetup;
+        std::function<void(juce::Component&)> showMixerControls;
         std::function<bool(const juce::String& deviceType, const juce::String& outputDeviceName)> isAudioDeviceAvailable;
     };
 
@@ -374,7 +376,7 @@ public:
         midiHeader.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::iem));
         addAndMakeVisible(midiHeader);
 
-        midiHint.setText("Bind strips to a Role (e.g. @Main Keys or @Control Surface). Switch setups here and every song automatically follows your physical gear.",
+        midiHint.setText("Assign your input ports here. Use Mixer Controls to share faders and mutes across songs.",
                          juce::dontSendNotification);
         midiHint.setFont(juce::FontOptions(11.0f));
         midiHint.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::textDim));
@@ -461,6 +463,17 @@ public:
         helpGuideBtn.onClick = [this] { showHowItWorksDialog(); };
         addAndMakeVisible(helpGuideBtn);
 
+        mixerControlsBtn.setButtonText("Mixer Controls...");
+        mixerControlsBtn.setTooltip("Learn shared faders and mutes, or import them from the current song.");
+        mixerControlsBtn.onClick = [this] {
+            auto& learn = MidiLearnBus::getInstance();
+            if (learn.isArmedForOwner(&mixerControlsBtn))
+                learn.disarmIfOwner(&mixerControlsBtn);
+            else if (editingSetup.id == StageSetupManager::getInstance().getActiveSetupId() && callbacks.showMixerControls)
+                callbacks.showMixerControls(mixerControlsBtn);
+        };
+        addAndMakeVisible(mixerControlsBtn);
+
         saveBtn.setButtonText("SAVE CHANGES");
         Fanfare::setButtonRole(saveBtn, Fanfare::ButtonRole::Standard);
         saveBtn.onClick = [this] {
@@ -473,6 +486,7 @@ public:
         Fanfare::setButtonRole(activateBtn, Fanfare::ButtonRole::Primary);
         activateBtn.onClick = [this] {
             commitEditsToManager(true);
+            mixerControlsBtn.setEnabled(true);
             rebuildSetupList();
         };
         addAndMakeVisible(activateBtn);
@@ -484,6 +498,7 @@ public:
     }
 
     ~StageSetupModalComponent() override {
+        MidiLearnBus::getInstance().disarmIfOwner(&mixerControlsBtn);
         stopTimer();
         auto& mgr = StageSetupManager::getInstance();
         mgr.setLiveMonitorActive(false);
@@ -566,6 +581,7 @@ public:
         auto bottomBar = r.removeFromBottom(32);
         r.removeFromBottom(10);
         helpGuideBtn.setBounds(bottomBar.removeFromLeft(130));
+        mixerControlsBtn.setBounds(bottomBar.removeFromLeft(142).reduced(3, 0));
         activateBtn.setBounds(bottomBar.removeFromRight(180));
         bottomBar.removeFromRight(8);
         saveBtn.setBounds(bottomBar.removeFromRight(120));
@@ -617,14 +633,23 @@ private:
         for (const auto& s : StageSetupManager::getInstance().getAllSetups()) {
             if (s.id == editingSetup.id) {
                 editingSetup.bindings = s.bindings;
+                editingSetup.controls = s.controls;
                 break;
             }
         }
+        mixerControlsBtn.setEnabled(editingSetup.id == StageSetupManager::getInstance().getActiveSetupId());
         rebuildAliasRows();
         rebuildSetupList();
     }
 
     void timerCallback() override {
+        const bool learningMixer = MidiLearnBus::getInstance().isArmedForOwner(&mixerControlsBtn);
+        mixerControlsBtn.setButtonText(learningMixer ? "Cancel Mixer Learn" : "Mixer Controls...");
+        if (learningMixer) {
+            monitorLbl.setText("Move a fader or button on the input port you selected.",
+                               juce::dontSendNotification);
+            return;
+        }
         const auto snap = StageSetupManager::getInstance().getLastLiveMidi();
         if (snap.timestampMs != lastSeenMidiTs && snap.summary.isNotEmpty()) {
             lastSeenMidiTs = snap.timestampMs;
@@ -657,6 +682,9 @@ private:
         const auto active = mgr.getActiveSetup();
         const bool roomChanged = active.id == editingSetup.id
             && juce::JSON::toString(active.roomEffects, true) != juce::JSON::toString(editingSetup.roomEffects, true);
+        for (const auto& current : mgr.getAllSetups())
+            if (current.id == editingSetup.id)
+                editingSetup.controls = current.controls;
         mgr.updateSetup(editingSetup);
         if (!alsoActivate && roomChanged && callbacks.applyRoomEffects)
             callbacks.applyRoomEffects();
@@ -676,6 +704,7 @@ private:
     void loadEditingSetupIntoUI() {
         clickOnMainToggle.setToggleState(editingSetup.audio.clickOnMain, juce::dontSendNotification);
         updateRoomButtons();
+        mixerControlsBtn.setEnabled(editingSetup.id == StageSetupManager::getInstance().getActiveSetupId());
         nameEditor.setText(editingSetup.name, false);
         descEditor.setText(editingSetup.description, false);
         int artId = 1;
@@ -1034,7 +1063,7 @@ private:
     juce::ToggleButton includeAudioToggle, clickOnMainToggle;
     juce::TextButton captureAudioBtn, captureRoomBtn, useSongFxBtn;
 
-    juce::TextButton helpGuideBtn, saveBtn, activateBtn;
+    juce::TextButton helpGuideBtn, mixerControlsBtn, saveBtn, activateBtn;
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::map<juce::String, bool> audioAvailCache;
 };

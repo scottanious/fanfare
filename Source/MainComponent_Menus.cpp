@@ -16,6 +16,8 @@
 #include "OnLoadMidiModal.h"
 #include "CCMappingComponent.h"
 #include "StageControlLearn.h"
+#include "ControllerProfile.h"
+#include <map>
 #include "FanfareLogoData.h"
 #include "HelpLauncher.h"
 #include "MainComponent.h"
@@ -2500,6 +2502,187 @@ void MainComponent::applyStageSetup(const Fanfare::StageSetupProfile &setup) {
   showSongStatus(toast);
 }
 
+void MainComponent::reviewLegacyStageMixerControls() {
+  if (!engine.needsLegacyMixerReview())
+    return;
+  auto& stage = Fanfare::StageSetupManager::getInstance();
+  const auto setup = stage.getActiveSetup();
+  const auto file = currentRigFile;
+  if (!reviewedStageMixerSongs.emplace(setup.id, file.getFullPathName()).second)
+    return;
+  auto conflicts = engine.getSongMixerControls();
+  conflicts.erase(std::remove_if(conflicts.begin(), conflicts.end(), [&](const auto& item) {
+    return !stage.getControl(item.action, item.strip).has_value();
+  }), conflicts.end());
+  if (conflicts.empty())
+    return;
+  juce::Component::SafePointer<MainComponent> safe(this);
+  juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+      .withTitle("Song Mixer Controls")
+      .withMessage(file.getFileNameWithoutExtension() + " has older mixer controls that overlap "
+                   + setup.name + ". Use the Stage Setup defaults for those controls, or keep the song's mappings? "
+                     "Save the song to remember your choice.")
+      .withButton("Use Stage Setup").withButton("Keep Song Controls").withAssociatedComponent(this),
+      [safe, file, id = setup.id, conflicts](int result) {
+        if (result != 1 || safe == nullptr || safe->currentRigFile != file
+            || Fanfare::StageSetupManager::getInstance().getActiveSetupId() != id)
+          return;
+        for (const auto& item : conflicts)
+          if (Fanfare::StageSetupManager::getInstance().getControl(item.action, item.strip))
+            safe->engine.inheritStageMixerControl(item.action, item.strip);
+      });
+}
+
+void MainComponent::showStageMixerControls(juce::Component& anchor) {
+  using Fanfare::StageControl;
+  constexpr int importBase = 100;
+  constexpr int learnBase = 1000;
+  constexpr int clearBase = 20000;
+  constexpr int profileBase = 30000;
+  auto& manager = Fanfare::StageSetupManager::getInstance();
+  const auto setup = manager.getActiveSetup();
+  const int roleCount = (int)setup.bindings.size();
+  if (roleCount == 0)
+    return;
+  const auto current = engine.getSongMixerControls();
+  juce::PopupMenu menu;
+  menu.addSectionHeader(setup.name + " / shared mixer");
+  struct FaderProfile {
+    juce::String name;
+    std::map<int, int> faders;
+  };
+  std::vector<FaderProfile> profiles;
+  const auto addProfile = [&profiles](const juce::String& name, const auto& controls) {
+    FaderProfile profile{name, {}};
+    for (const auto& control : controls) {
+      const auto label = control.name.trim();
+      if (!label.startsWithIgnoreCase("Fader ") && !label.startsWithIgnoreCase("Slider "))
+        continue;
+      const auto position = label.fromFirstOccurrenceOf(" ", false, false).trim();
+      if (position.isEmpty() || !position.containsOnly("0123456789"))
+        continue;
+      const int strip = position.getIntValue();
+      if (strip > 0 && juce::isPositiveAndBelow(strip, FanfareConstants::kNumSlots)
+          && juce::isPositiveAndBelow(control.cc, 128))
+        profile.faders.emplace(strip, control.cc);
+    }
+    if (!profile.faders.empty())
+      profiles.push_back(std::move(profile));
+  };
+  const auto& personalProfile = Fanfare::ControllerProfile::get();
+  addProfile("My profile / " + personalProfile.getName(), personalProfile.getControls());
+  for (const auto& profile : Fanfare::ControllerTemplateLibrary::all())
+    if (profile.id == "korg-nanokontrol2" || profile.id == "arturia-keylab-analog-lab"
+        || profile.id == "mvave-smc-mixer")
+      addProfile(profile.displayName(), profile.controls);
+  juce::PopupMenu presets;
+  for (int i = 0; i < (int)profiles.size(); ++i)
+    presets.addSubMenu(profiles[(size_t)i].name,
+                      Fanfare::stageControlSourceMenu(setup, profileBase + i * roleCount));
+  menu.addSubMenu("Apply fader profile to FOH", presets, !profiles.empty());
+  menu.addSubMenu("Import current song controls", Fanfare::stageControlSourceMenu(setup, importBase),
+                  !current.empty());
+  for (int strip = 1; strip < engine.getActiveSlotLimit(); ++strip) {
+    juce::PopupMenu stripMenu;
+    for (const auto& [action, label] : {std::pair{StageControl::foh, "FOH Level"},
+                                      std::pair{StageControl::iem, "IEM Level"},
+                                      std::pair{StageControl::mute, "Mute"}}) {
+      const int target = strip * 3 + (int)action;
+      const auto binding = manager.getControl(action, strip);
+      juce::PopupMenu control;
+      if (binding)
+        control.addSectionHeader(binding->role + " / CC " + juce::String(binding->cc)
+                                 + (binding->channel > 0 ? " / Ch " + juce::String(binding->channel) : " / Any channel"));
+      control.addSubMenu("Learn from", Fanfare::stageControlSourceMenu(setup, learnBase + target * roleCount));
+      control.addItem(clearBase + target, "Clear shared binding", binding.has_value());
+      stripMenu.addSubMenu(label, control);
+    }
+    menu.addSubMenu(juce::String(strip) + "  " + engine.getSlot(strip)->getName(), stripMenu);
+  }
+
+  juce::Component::SafePointer<MainComponent> safe(this);
+  juce::Component::SafePointer<juce::Component> owner(&anchor);
+  const auto file = currentRigFile;
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+      [safe, owner, setup, file, roleCount, current, profiles = std::move(profiles)](int choice) {
+        auto& stage = Fanfare::StageSetupManager::getInstance();
+        if (choice == 0 || safe == nullptr || owner == nullptr || stage.getActiveSetupId() != setup.id)
+          return;
+        if (choice >= profileBase) {
+          const int profileIndex = (choice - profileBase) / roleCount;
+          if (!juce::isPositiveAndBelow(profileIndex, (int)profiles.size()))
+            return;
+          const auto profile = profiles[(size_t)profileIndex];
+          const auto role = setup.bindings[(size_t)((choice - profileBase) % roleCount)];
+          if (role.physicalDeviceName.containsIgnoreCase("MCU/HUI")) {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Choose a MIDI CC port",
+                "This profile uses MIDI CC faders. Pick the regular MIDI port and match the controller mode.",
+                "OK", owner.getComponent());
+            return;
+          }
+          juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+              .withTitle("Apply Fader Profile")
+              .withMessage("Use " + profile.name + " on " + role.physicalDeviceName
+                           + "? This fills missing FOH bindings in strip order. "
+                             "Choose the same hardware mode and port on your controller.")
+              .withButton("Apply").withButton("Cancel").withAssociatedComponent(owner.getComponent()),
+              [safe, owner, setup, role, profile](int result) {
+                auto& manager = Fanfare::StageSetupManager::getInstance();
+                if (result != 1 || safe == nullptr || owner == nullptr || manager.getActiveSetupId() != setup.id
+                    || !manager.resolveDeviceName(Fanfare::StageSetupManager::toAliasToken(role.aliasName))
+                          .contains(role.physicalDeviceName))
+                  return;
+                int added = 0;
+                for (const auto& [strip, cc] : profile.faders)
+                  if (!manager.getControl(StageControl::foh, strip)
+                      && manager.setControl(setup.id, {StageControl::foh, strip, role.aliasName, cc}))
+                    ++added;
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Mixer Controls",
+                    juce::String(added) + " FOH faders added. Existing mappings and conflicts were kept.",
+                    "OK", owner.getComponent());
+              });
+        } else if (choice >= clearBase) {
+          const int target = choice - clearBase;
+          stage.setControl(setup.id, {(StageControl)(target % 3), target / 3, {}, -1, 0});
+        } else if (choice >= learnBase) {
+          const int target = (choice - learnBase) / roleCount;
+          const int role = (choice - learnBase) % roleCount;
+          Fanfare::learnStageControl(*owner.getComponent(), setup, role, (StageControl)(target % 3), target / 3,
+                                    safe->engine.getSlot(target / 3)->getName());
+        } else if (juce::isPositiveAndBelow(choice - importBase, roleCount)) {
+          const auto role = setup.bindings[(size_t)(choice - importBase)].aliasName;
+          juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+              .withTitle("Import Song Mixer Controls")
+              .withMessage("Use the song's mixer CCs from " + role + " on any MIDI channel in "
+                           + setup.name + "? Existing shared bindings take priority. Save the song "
+                             "afterward to remember which controls now inherit.")
+              .withButton("Import").withButton("Cancel").withAssociatedComponent(owner.getComponent()),
+              [safe, owner, file, setup, role, current](int result) {
+                auto& manager = Fanfare::StageSetupManager::getInstance();
+                if (result != 1 || safe == nullptr || owner == nullptr || safe->currentRigFile != file
+                    || manager.getActiveSetupId() != setup.id)
+                  return;
+                int imported = 0;
+                for (auto binding : current) {
+                  if (const auto existing = manager.getControl(binding.action, binding.strip)) {
+                    if (existing->cc != binding.cc || !existing->role.equalsIgnoreCase(role))
+                      continue;
+                  } else {
+                    binding.role = role;
+                    if (!manager.setControl(setup.id, binding))
+                      continue;
+                  }
+                  safe->engine.inheritStageMixerControl(binding.action, binding.strip);
+                  ++imported;
+                }
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Mixer Controls",
+                    juce::String(imported) + " now use Stage Setup. " + juce::String((int)current.size() - imported)
+                    + " kept their song mappings.", "OK", owner.getComponent());
+              });
+        }
+      });
+}
+
 void MainComponent::showStageSetupsDialog() {
   Fanfare::StageSetupModalComponent::Callbacks cbs;
 
@@ -2555,6 +2738,8 @@ void MainComponent::showStageSetupsDialog() {
   cbs.activateSetup = [this](const Fanfare::StageSetupProfile &setup) {
     applyStageSetup(setup);
   };
+
+  cbs.showMixerControls = [this](juce::Component& anchor) { showStageMixerControls(anchor); };
 
   Fanfare::showStageSetupsWindow(std::move(cbs));
 }
