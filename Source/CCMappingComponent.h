@@ -126,7 +126,6 @@ public:
     fohLearnBtn.setButtonText("L");
     fohLearnBtn.setClickingTogglesState(false);
     Fanfare::setButtonRole(fohLearnBtn, Fanfare::ButtonRole::Primary);
-    fohLearnBtn.setTooltip("Learn FOH fader CC");
     fohLearnBtn.setTooltip("Click to learn for this song. Right-click for Stage Setup, inherit, or disable.");
     fohLearnBtn.onClick = [this] { armFaderLearn(true); };
 
@@ -145,7 +144,6 @@ public:
     iemLearnBtn.setButtonText("L");
     iemLearnBtn.setClickingTogglesState(false);
     Fanfare::setButtonRole(iemLearnBtn, Fanfare::ButtonRole::Primary);
-    iemLearnBtn.setTooltip("Learn IEM fader CC");
     iemLearnBtn.setTooltip("Click to learn for this song. Right-click for Stage Setup, inherit, or disable.");
     iemLearnBtn.onClick = [this] { armFaderLearn(false); };
 
@@ -164,8 +162,6 @@ public:
     addAndMakeVisible(muteLearnBtn);
     muteLearnBtn.setButtonText("L");
     Fanfare::setButtonRole(muteLearnBtn, Fanfare::ButtonRole::Danger);
-    muteLearnBtn.setTooltip(
-        "Learn mute toggle CC (press = mute, press again = unmute)");
     muteLearnBtn.setTooltip("Click to learn for this song. Right-click for Stage Setup, inherit, or disable.");
     muteLearnBtn.onClick = [this] { armMuteLearn(); };
 
@@ -607,6 +603,9 @@ public:
           else if (result == 3)
             Fanfare::StageSetupManager::getInstance().setControl(setup.id, {action, position, {}, -1, 0});
           else if (result >= 100) {
+            safe->statusLabel.setText("Move a control on " + setup.bindings[(size_t)(result - 100)].aliasName
+                                          + " to learn it for " + setup.name + ".",
+                                      juce::dontSendNotification);
             Fanfare::learnStageControl(*safe.getComponent(), setup, result - 100, action, position, safe->slot.getName(),
                 [safe, action](bool saved) {
                   if (safe != nullptr && saved) {

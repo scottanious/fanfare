@@ -1825,14 +1825,14 @@ void MainComponent::showClickPopover() {
           "Click to learn an app-wide CC. Right-click to learn from a Stage Setup device.");
       midiLearnBtn.addMouseListener(this, false);
       midiLearnBtn.onClick = [this] {
-        if (Fanfare::StageSetupManager::getInstance().hasClickControl()) {
-          showStageClickMenu();
-          return;
-        }
         if (learningMidi) {
           Fanfare::MidiLearnBus::getInstance().disarmIfOwner(this);
           learningMidi = false;
           syncMidiBinding();
+          return;
+        }
+        if (Fanfare::StageSetupManager::getInstance().hasClickControl()) {
+          showStageClickMenu();
           return;
         }
         learningMidi = true;
@@ -1927,6 +1927,10 @@ void MainComponent::showClickPopover() {
       if (!bpmSlider.isMouseButtonDown())
         bpmSlider.setValue(eng.getSongClickBpm(), juce::dontSendNotification);
       sigCombo.setSelectedId(clk.getBeatsPerBar(), juce::dontSendNotification);
+      if (learningMidi && !Fanfare::MidiLearnBus::getInstance().isArmedForOwner(this)) {
+        learningMidi = false;
+        syncMidiBinding();
+      }
     }
 
     void mouseDown(const juce::MouseEvent& event) override {
@@ -1936,8 +1940,9 @@ void MainComponent::showClickPopover() {
 
     void showStageClickMenu() {
       const auto setup = Fanfare::StageSetupManager::getInstance().getActiveSetup();
-      auto menu = Fanfare::stageControlSourceMenu(setup, 1);
+      juce::PopupMenu menu;
       menu.addSectionHeader("Learn for " + setup.name);
+      menu.addSubMenu("Choose MIDI input role", Fanfare::stageControlSourceMenu(setup, 1));
       juce::Component::SafePointer<ClickPopoverComp> safe(this);
       menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&midiLearnBtn),
           [safe, setup](int result) {
