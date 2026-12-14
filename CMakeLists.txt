@@ -193,6 +193,7 @@ set(FANFARE_SHARED_SOURCES
     Source/Synth/SoundFont/ui/NowPlayingThumbResolver.cpp
     Source/Synth/SoundFont/ui/NowPlayingCard.cpp
     $<$<PLATFORM_ID:Darwin>:Source/ClapMacGuiHelper.mm>
+    $<$<PLATFORM_ID:Darwin>:Source/MacPdfChartViewer.mm>
     Source/Web/OpenRigWebServer.cpp
     Source/Web/PluginMirrorCapture.cpp
     Source/Web/PluginMirrorInput.cpp
@@ -278,6 +279,11 @@ set(FANFARE_LINK_LIBS
     juce::juce_gui_basics
     juce::juce_gui_extra
 )
+
+if(APPLE)
+    find_library(FANFARE_PDFKIT PDFKit)
+    list(APPEND FANFARE_LINK_LIBS "${FANFARE_PDFKIT}")
+endif()
 
 if(NOT WIN32)
     find_package(SQLite3 REQUIRED)

@@ -10,6 +10,9 @@
 #include "FanfareConstants.h"
 #include <thread>
 
+#if JUCE_MAC
+#include "MacPdfChartViewer.h"
+#else
 class PdfChartViewer : public juce::Component {
 public:
     PdfChartViewer() { setOpaque(true); setWantsKeyboardFocus(true); }
@@ -20,7 +23,7 @@ public:
         currentPage = juce::jmax(0, initialPage);
         pages.clear();
         if (!file.existsAsFile()) {
-            statusText = "PDF file not found: " + file.getFullPathName();
+            statusText = "Chart missing. Use Find PDF to locate " + file.getFileName() + ".";
             loadedPath.clear();
             repaint();
             return;
@@ -80,8 +83,8 @@ public:
         if (pages.empty()) {
             g.setColour(ThemeManager::get(Theme::Role::textDim));
             g.setFont(15.0f);
-            g.drawText(statusText.isEmpty() ? "No PDF loaded" : statusText,
-                       getLocalBounds().reduced(20), juce::Justification::centred, true);
+            g.drawFittedText(statusText.isEmpty() ? "No PDF loaded" : statusText,
+                             getLocalBounds().reduced(20), juce::Justification::centred, 3);
             return;
         }
         const auto& img = pages[(size_t)juce::jlimit(0, (int)pages.size() - 1, currentPage)];
@@ -147,21 +150,6 @@ private:
         juce::ChildProcess cp;
         if (cp.start(juce::StringArray{ "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps }))
             cp.waitForProcessToFinish(30000);
-#elif JUCE_MAC
-        juce::String swift =
-            "import PDFKit; import AppKit; "
-            "let url = URL(fileURLWithPath: \"" + pdfFile.getFullPathName().replace("\"", "\\\"") + "\"); "
-            "if let doc = PDFDocument(url: url) { "
-            "for i in 0..<doc.pageCount { if let p = doc.page(at: i) { "
-            "let r = p.bounds(for: .mediaBox); let scale: CGFloat = 1400.0 / max(1.0, r.width); "
-            "let sz = NSSize(width: r.width * scale, height: r.height * scale); "
-            "let img = p.thumbnail(of: sz, for: .mediaBox); "
-            "if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) { "
-            "try? png.write(to: URL(fileURLWithPath: \"" + cacheDir.getFullPathName().replace("\"", "\\\"") + "/page_\\(i).png\")); "
-            "} } } }";
-        juce::ChildProcess cp;
-        if (cp.start(juce::StringArray{ "/usr/bin/swift", "-e", swift }))
-            cp.waitForProcessToFinish(30000);
 #endif
     }
 
@@ -170,6 +158,7 @@ private:
     std::vector<juce::Image> pages;
     int currentPage = 0;
 };
+#endif
 
 class StageLiveNotesViewer : public juce::Component {
 public:
@@ -514,12 +503,12 @@ public:
 
         zoomOutBtn.setButtonText("A-");
         Fanfare::setButtonRole(zoomOutBtn, Fanfare::ButtonRole::Standard);
-        zoomOutBtn.onClick = [this] { changeFontSize(-2.0f); };
+        zoomOutBtn.onClick = [this] { zoomContent(false); };
         addAndMakeVisible(zoomOutBtn);
 
         zoomInBtn.setButtonText("A+");
         Fanfare::setButtonRole(zoomInBtn, Fanfare::ButtonRole::Standard);
-        zoomInBtn.onClick = [this] { changeFontSize(2.0f); };
+        zoomInBtn.onClick = [this] { zoomContent(true); };
         addAndMakeVisible(zoomInBtn);
 
         fontSizeLabel.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::bold));
@@ -530,6 +519,12 @@ public:
         fontTypeBtn.setButtonText("MONO");
         Fanfare::setButtonRole(fontTypeBtn, Fanfare::ButtonRole::Standard);
         fontTypeBtn.onClick = [this] {
+#if JUCE_MAC
+            if (pdfViewer.isVisible()) {
+                pdfViewer.fitPage();
+                return;
+            }
+#endif
             bool isMono = !engine.getNoteIsMonospace();
             engine.setNoteIsMonospace(isMono);
             fontTypeBtn.setButtonText(isMono ? "MONO" : "SANS");
@@ -565,15 +560,18 @@ public:
         addAndMakeVisible(attachPdfBtn);
 
         pdfViewer.onPageChanged = [this](int cur, int total) {
-            if (activeTab >= 0 && activeTab < (int)tabs.size()) {
+            if (activeTab >= 0 && activeTab < (int)tabs.size() && total > 0
+                && tabs[activeTab].pdfPage != cur) {
                 tabs[activeTab].pdfPage = cur;
                 engine.setNotes(tabs);
             }
-            pdfPageLabel.setText("Pg " + juce::String(cur + 1) + "/" + juce::String(total), juce::dontSendNotification);
+            pdfPageLabel.setText(total > 0 ? "Pg " + juce::String(cur + 1) + "/" + juce::String(total) : "PDF",
+                                 juce::dontSendNotification);
         };
         addChildComponent(pdfViewer);
 
         pdfPrevBtn.setButtonText("<");
+        pdfPrevBtn.setTooltip("Previous PDF page");
         pdfPrevBtn.onClick = [this] { prevPdfPage(); };
         addChildComponent(pdfPrevBtn);
 
@@ -583,6 +581,7 @@ public:
         addChildComponent(pdfPageLabel);
 
         pdfNextBtn.setButtonText(">");
+        pdfNextBtn.setTooltip("Next PDF page");
         pdfNextBtn.onClick = [this] { nextPdfPage(); };
         addChildComponent(pdfNextBtn);
 
@@ -596,7 +595,7 @@ public:
         pdfMidiNextBtn.onClick = [this] { armPdfMidiLearn(true); };
         addChildComponent(pdfMidiNextBtn);
 
-        pdfDetachBtn.setButtonText("TEXT");
+        pdfDetachBtn.setButtonText("Detach PDF");
         pdfDetachBtn.setTooltip("Detach PDF and return to text notes for this tab");
         pdfDetachBtn.onClick = [this] {
             if (activeTab >= 0 && activeTab < (int)tabs.size()) {
@@ -689,24 +688,13 @@ public:
         Fanfare::setButtonRole(liveModeBtn, isLive ? Fanfare::ButtonRole::Primary : Fanfare::ButtonRole::Foh);
         liveModeBtn.repaint();
 
-        liveViewport.setVisible(isLive);
-        textEditor.setVisible(!isLive);
-
-        btnBold.setVisible(!isLive);
-        btnBlue.setVisible(!isLive);
-        btnGreen.setVisible(!isLive);
-        btnYellow.setVisible(!isLive);
-        btnWhite.setVisible(!isLive);
-        btnRed.setVisible(!isLive);
-        btnChord.setVisible(!isLive);
-
         if (isLive && liveViewer) {
             liveViewer->setContent(textEditor.getText());
             liveViewer->setMonospace(engine.getNoteIsMonospace());
             liveViewer->setFontSize(engine.getNoteFontSize());
         }
 
-        resized();
+        updatePdfVisibility();
     }
 
     ~GigNotepadComponent() override {
@@ -715,6 +703,7 @@ public:
     }
 
     void loadFromEngine() {
+        ++attachmentContext;
         tabs = engine.getNotes();
         if (tabs.empty()) {
             tabs.push_back({ "Chords", "" });
@@ -745,6 +734,16 @@ public:
         }
     }
 
+    void zoomContent(bool zoomIn) {
+#if JUCE_MAC
+        if (pdfViewer.isVisible()) {
+            pdfViewer.zoomBy(zoomIn ? 1.25f : 0.8f);
+            return;
+        }
+#endif
+        changeFontSize(zoomIn ? 2.0f : -2.0f);
+    }
+
     void changeFontSize(float delta) {
         float sz = juce::jlimit(12.0f, 48.0f, engine.getNoteFontSize() + delta);
         engine.setNoteFontSize(sz);
@@ -754,7 +753,8 @@ public:
     void applyEditorFont() {
         float sz = engine.getNoteFontSize();
         if (sz < 12.0f) sz = 20.0f;
-        fontSizeLabel.setText(juce::String((int)sz) + " pt", juce::dontSendNotification);
+        fontSizeLabel.setText(pdfViewer.isVisible() ? "PDF" : juce::String((int)sz) + " pt",
+                              juce::dontSendNotification);
 
         juce::Font f = engine.getNoteIsMonospace()
             ? juce::Font(juce::FontOptions().withName(juce::Font::getDefaultMonospacedFontName()).withHeight(sz))
@@ -770,6 +770,7 @@ public:
     void selectTab(int index) {
         if (index < 0 || index >= (int)tabs.size()) return;
         saveCurrentTabContent();
+        ++attachmentContext;
         activeTab = index;
         engine.setActiveNoteTabIndex(activeTab);
         rebuildTabButtons();
@@ -797,7 +798,34 @@ public:
     void prevPdfPage() { pdfViewer.prevPage(); }
 
     void updatePdfVisibility() {
-        const bool hasPdf = (activeTab >= 0 && activeTab < (int)tabs.size() && tabs[activeTab].pdfPath.isNotEmpty());
+        const juce::String path = activeTab >= 0 && activeTab < (int)tabs.size()
+            ? tabs[activeTab].pdfPath : juce::String();
+        const bool attached = path.isNotEmpty();
+        const bool missing = attached && !juce::File(path).existsAsFile();
+        attachPdfBtn.setButtonText(missing ? "Find PDF" : attached ? "Replace PDF" : "+ PDF");
+        attachPdfBtn.setTooltip(missing ? "Locate the chart file that moved"
+                                        : attached ? "Replace this tab's PDF chart"
+                                                   : "Attach a PDF chart to this song tab");
+
+#if JUCE_MAC
+        zoomOutBtn.setButtonText(attached ? "-" : "A-");
+        zoomInBtn.setButtonText(attached ? "+" : "A+");
+        zoomOutBtn.setTooltip(attached ? "Zoom out of the PDF chart" : "Decrease text size");
+        zoomInBtn.setTooltip(attached ? "Zoom in on the PDF chart" : "Increase text size");
+        fontTypeBtn.setButtonText(attached ? "FIT" : engine.getNoteIsMonospace() ? "MONO" : "SANS");
+        fontTypeBtn.setTooltip(attached ? "Fit the PDF page to the window" : "Toggle monospace text");
+        const bool loaded = !attached || pdfViewer.getPageCount() > 0;
+        zoomOutBtn.setEnabled(loaded);
+        zoomInBtn.setEnabled(loaded);
+        fontTypeBtn.setEnabled(loaded);
+#endif
+        liveModeBtn.setVisible(!attached);
+        importBtn.setVisible(!attached);
+        const bool showFormat = !attached && !liveModeBtn.getToggleState();
+        for (auto* button : { &btnBold, &btnBlue, &btnGreen, &btnYellow, &btnWhite, &btnRed, &btnChord })
+            button->setVisible(showFormat);
+
+        const bool hasPdf = attached;
         pdfViewer.setVisible(hasPdf);
         pdfPrevBtn.setVisible(hasPdf);
         pdfPageLabel.setVisible(hasPdf);
@@ -813,25 +841,45 @@ public:
             liveViewport.setVisible(isLive);
             textEditor.setVisible(!isLive);
         }
+        applyEditorFont();
         resized();
     }
 
     void attachPdfPrompt() {
+        if (activeTab < 0 || activeTab >= (int)tabs.size())
+            return;
+
+        const int targetTab = activeTab;
+        const auto context = attachmentContext;
+        const auto path = tabs[targetTab].pdfPath;
+        const auto currentFile = path.isNotEmpty() ? juce::File(path) : juce::File{};
+        const bool relocating = path.isNotEmpty() && !currentFile.existsAsFile();
+        const auto initial = currentFile.existsAsFile()
+            ? currentFile : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         fileChooser = std::make_unique<juce::FileChooser>(
-            "Select PDF Chart / Lead Sheet",
-            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.pdf");
+            "Select PDF Chart / Lead Sheet", initial, "*.pdf");
         juce::Component::SafePointer<GigNotepadComponent> safeThis(this);
         fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [safeThis](const juce::FileChooser& fc) {
-                if (safeThis == nullptr) return;
+            [safeThis, targetTab, context, relocating](const juce::FileChooser& fc) {
+                if (safeThis == nullptr || safeThis->attachmentContext != context
+                    || safeThis->activeTab != targetTab || targetTab >= (int)safeThis->tabs.size())
+                    return;
                 auto f = fc.getResult();
-                if (f.existsAsFile() && safeThis->activeTab >= 0 && safeThis->activeTab < (int)safeThis->tabs.size()) {
-                    safeThis->tabs[safeThis->activeTab].pdfPath = f.getFullPathName();
-                    safeThis->tabs[safeThis->activeTab].pdfPage = 0;
-                    safeThis->engine.setNotes(safeThis->tabs);
-                    safeThis->loadActiveTabContent();
+                if (!f.existsAsFile())
+                    return;
+#if JUCE_MAC
+                if (!PdfChartViewer::canOpen(f)) {
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                        "Could not open chart", "Choose a readable PDF with no password.");
+                    return;
                 }
+#endif
+                auto& tab = safeThis->tabs[targetTab];
+                tab.pdfPath = f.getFullPathName();
+                if (!relocating)
+                    tab.pdfPage = 0;
+                safeThis->engine.setNotes(safeThis->tabs);
+                safeThis->loadActiveTabContent();
             });
     }
 
@@ -1106,8 +1154,11 @@ public:
         songTitleLabel.setBounds(topRow.removeFromLeft(94));
         topRow.removeFromLeft(4);
 
-        liveModeBtn.setBounds(topRow.removeFromLeft(96));
-        topRow.removeFromLeft(6);
+        const bool showingChart = pdfViewer.isVisible();
+        if (!showingChart) {
+            liveModeBtn.setBounds(topRow.removeFromLeft(96));
+            topRow.removeFromLeft(6);
+        }
 
         zoomOutBtn.setBounds(topRow.removeFromLeft(26));
         fontSizeLabel.setBounds(topRow.removeFromLeft(44));
@@ -1117,23 +1168,27 @@ public:
         fontTypeBtn.setBounds(topRow.removeFromLeft(48));
         topRow.removeFromLeft(6);
 
-        importBtn.setBounds(topRow.removeFromLeft(62));
-        topRow.removeFromLeft(4);
-        attachPdfBtn.setBounds(topRow.removeFromLeft(54));
+        if (!showingChart) {
+            importBtn.setBounds(topRow.removeFromLeft(62));
+            topRow.removeFromLeft(4);
+        }
+        attachPdfBtn.setBounds(topRow.removeFromLeft(88));
         topRow.removeFromLeft(6);
 
-        manageTabsBtn.setBounds(topRow.removeFromRight(58));
-        topRow.removeFromRight(4);
-        addTabBtn.setBounds(topRow.removeFromRight(50));
-        topRow.removeFromRight(4);
-        helpBtn.setBounds(topRow.removeFromRight(54));
+        if (showingChart)
+            helpBtn.setBounds(topRow.removeFromRight(54));
 
         area.removeFromTop(8);
-
         auto tabRow = area.removeFromTop(26);
+        auto& managementRow = showingChart ? tabRow : topRow;
+        manageTabsBtn.setBounds(managementRow.removeFromRight(58));
+        managementRow.removeFromRight(4);
+        addTabBtn.setBounds(managementRow.removeFromRight(50));
+        managementRow.removeFromRight(4);
+        if (!showingChart)
+            helpBtn.setBounds(topRow.removeFromRight(54));
 
-        bool isEditMode = !liveModeBtn.getToggleState();
-        if (isEditMode) {
+        if (!showingChart && !liveModeBtn.getToggleState()) {
             auto fmtRow = tabRow.removeFromRight(378);
             btnChord.setBounds(fmtRow.removeFromRight(70).reduced(2, 0));
             btnRed.setBounds(fmtRow.removeFromRight(46).reduced(2, 0));
@@ -1169,7 +1224,7 @@ public:
             pdfBar.removeFromLeft(10);
             pdfMidiPrevBtn.setBounds(pdfBar.removeFromLeft(66).reduced(1, 0));
             pdfMidiNextBtn.setBounds(pdfBar.removeFromLeft(66).reduced(1, 0));
-            pdfDetachBtn.setBounds(pdfBar.removeFromRight(54).reduced(1, 0));
+            pdfDetachBtn.setBounds(pdfBar.removeFromRight(87).reduced(1, 0));
             area.removeFromTop(4);
             pdfViewer.setBounds(area);
         }
@@ -1179,6 +1234,7 @@ private:
     FanfareEngine& engine;
     std::vector<Fanfare::NoteTab> tabs;
     int activeTab = 0;
+    std::uint64_t attachmentContext = 0;
 
     juce::Label songTitleLabel;
     juce::TextButton liveModeBtn;
