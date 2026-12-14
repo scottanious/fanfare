@@ -1963,11 +1963,12 @@ void FanfareEngine::applyRig(const juce::var &rig)
             return saved;
           const bool channelMatches = songMidiChannel <= 0 || shared->channel == 0
                                      || songMidiChannel == shared->channel;
-          const auto sharedSource = stage.resolveDeviceName(
+          const auto sharedSources = stage.resolveDeviceName(
               Fanfare::StageSetupManager::toAliasToken(shared->role));
-          bool sourceMatches = inputs.isEmpty() || inputs.contains(sharedSource, true);
+          bool sourceMatches = inputs.isEmpty();
           for (const auto& input : inputs)
-            sourceMatches |= sharedSource.isNotEmpty() && stage.resolveDeviceName(input).equalsIgnoreCase(sharedSource);
+            for (const auto& device : stage.resolveDeviceName(input))
+              sourceMatches |= sharedSources.contains(device, true);
           if (sourceMatches && channelMatches && shared->cc == saved)
             return RackSlot::kInheritMixerCc;
           legacyMixerConflicts.push_back({action, i, {}, saved});
