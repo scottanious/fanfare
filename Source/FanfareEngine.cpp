@@ -1515,8 +1515,6 @@ void FanfareEngine::applyStageRoomEffects(const juce::var& room) {
       auto *stripObj = new juce::DynamicObject();
       const auto stripSettings = Fanfare::captureStrip(s->getStrip());
       Fanfare::writeStripToObject(*stripObj, stripSettings, true);
-      if (s->linkedProcessing.isLinked())
-        st->setProperty("processingLink", s->linkedProcessing.save(stripSettings));
       st->setProperty("strip", stripObj);
 
       // Save Sampler Settings
@@ -1687,6 +1685,8 @@ void FanfareEngine::applyStageRoomEffects(const juce::var& room) {
         }
       }
       st->setProperty("chain", chainNodes);
+      if (s->linkedProcessing.isLinked())
+        st->setProperty("processingLink", s->linkedProcessing.save(stripSettings, chainNodes));
       channelNodes.add(juce::var(st));
     }
     rig->setProperty("channels", channelNodes);
@@ -1810,6 +1810,7 @@ void FanfareEngine::applyRig(const juce::var &song)
 {
     auto rig = song.clone();
     Fanfare::prepareRoomEffects(rig);
+    Fanfare::LinkedStripProcessing::prepareSong(rig);
     if (!rig.isObject())
       return;
 
@@ -1944,8 +1945,13 @@ void FanfareEngine::applyRig(const juce::var &song)
         if (savedStrip.isObject() || link.isObject()) {
           Fanfare::ChannelStripSettings settings;
           Fanfare::readStripFromObject(savedStrip, settings, true);
-          if (link.isObject())
-            settings = s->linkedProcessing.restore(link, settings);
+          if (link.isObject()) {
+            const auto preset = v.getProperty("_linkedStripPreset", juce::var{});
+            settings = s->linkedProcessing.restore(link, settings, preset);
+            const auto overrides = v.getProperty("_linkedAudioUnitOverrides", juce::var{});
+            if (const auto* entries = overrides.getArray())
+              s->linkedProcessing.setAudioUnitBaseline({v.getProperty("chain", juce::var{}), *entries}, preset);
+          }
           Fanfare::applyStrip(strip, settings, true, false, false);
           strip.prepare(currentSampleRate, currentBlockSize > 0 ? currentBlockSize : 8192);
           if (settings.irPath.isNotEmpty())
@@ -2550,7 +2556,6 @@ Fanfare::SongSlot FanfareEngine::exportSlot(int slotIdx)
     songSlot.outputTarget = s->getOutputTarget();
 
     songSlot.strip = Fanfare::captureStrip(s->getStrip());
-    songSlot.processingLink = s->linkedProcessing.save(songSlot.strip);
     songSlot.arpeggiator = Fanfare::captureArp(s->getArpeggiator());
     songSlot.harmonizer = Fanfare::captureHarm(s->getHarmonizer());
 
@@ -2674,6 +2679,10 @@ Fanfare::SongSlot FanfareEngine::exportSlot(int slotIdx)
       songSlot.chain.push_back(ps);
     }
 
+    if (s->linkedProcessing.isLinked()) {
+      const auto chain = Fanfare::RigSerializer::serializeStripVar(songSlot).getProperty("chain", juce::var{});
+      songSlot.processingLink = s->linkedProcessing.save(songSlot.strip, chain);
+    }
     songSlot.visibleChainSlots = s->getVisibleChainSlots();
     return songSlot;
   }
@@ -2935,6 +2944,93 @@ void FanfareEngine::importSlot(int slotIdx, const Fanfare::SongSlot& songSlot)
 
   
 
+bool FanfareEngine::applyLinkedStripProcessing(int slotIdx, const juce::File& file,
+                                               bool newLink, bool resetOverrides)
+{
+    auto* slot = getSlot(slotIdx);
+    const auto preset = Fanfare::LinkedStripProcessing::readPresetFile(file);
+    if (slot == nullptr || !preset.isObject())
+      return false;
+
+    const auto songSlot = exportSlot(slotIdx);
+    const auto chain = Fanfare::RigSerializer::serializeStripVar(songSlot).getProperty("chain", juce::var{});
+    auto link = newLink ? juce::var(new juce::DynamicObject()) : songSlot.processingLink.clone();
+    auto* linkObject = link.getDynamicObject();
+    if (linkObject == nullptr)
+      return false;
+    if (newLink) {
+      const auto library = FanfareConstants::getAppDirectory().getChildFile("strips");
+      linkObject->setProperty("path", file.isAChildOf(library) ? file.getRelativePathFrom(library)
+                                                              : file.getFullPathName());
+    }
+    if (resetOverrides) {
+      linkObject->removeProperty("overrides");
+      auto indices = link.getProperty("audioUnitOverrides", juce::var{}).clone();
+      const auto shared = preset.getProperty("chain", juce::var{});
+      if (auto* entries = indices.getArray()) {
+        for (int i = 0; i < shared.size(); ++i)
+          if (Fanfare::LinkedStripProcessing::isEffect(Fanfare::LinkedStripProcessing::entryAt(shared, i)))
+            entries->removeAllInstancesOf(i);
+        linkObject->setProperty("audioUnitOverrides", indices);
+      }
+    }
+    const auto resolved = Fanfare::LinkedStripProcessing::resolveAudioUnits(link, chain, preset, newLink);
+    struct ReapFlushOnExit {
+      FanfareEngine& engine;
+      ~ReapFlushOnExit() { engine.flushReapQueue(); }
+    } reap{*this};
+    ScopedAudioQuietWindow quietWindow(*this);
+    if (!quietWindow.acquired())
+      return false;
+    juce::ScopedLock sl(lock);
+    for (int i = 0; i < RackSlot::kMaxChainSlots; ++i) {
+      using Link = Fanfare::LinkedStripProcessing;
+      const auto before = Link::entryAt(chain, i);
+      const auto after = Link::entryAt(resolved.chain, i);
+      if (Link::sameEffect(before, after))
+        continue;
+      if (Link::isEffect(after))
+        loadPluginFromVarSmart(slotIdx, i, after, true);
+      else if (Link::isEffect(before))
+        slot->setPluginInChain(i, nullptr, &pendingReapPlugins);
+    }
+    slot->revalidateCCMappings();
+    const auto settings = slot->linkedProcessing.restore(link, songSlot.strip, preset);
+    slot->linkedProcessing.setAudioUnitBaseline(resolved, preset);
+    Fanfare::applyStrip(slot->getStrip(), settings, true, true, true);
+    return true;
+}
+
+bool FanfareEngine::updateLinkedStripPreset(int slotIdx, const juce::File& file)
+{
+    using Link = Fanfare::LinkedStripProcessing;
+    auto preset = Link::readPresetFile(file);
+    auto* object = preset.getDynamicObject();
+    if (object == nullptr)
+      return false;
+
+    const auto songSlot = exportSlot(slotIdx);
+    const auto current = Fanfare::RigSerializer::serializeStripVar(songSlot);
+    auto shared = preset.getProperty("chain", juce::var{}).clone();
+    const auto chain = current.getProperty("chain", juce::var{});
+    for (int i = 0; i < juce::jmax(shared.size(), chain.size()); ++i) {
+      const auto before = Link::entryAt(shared, i);
+      const auto after = Link::entryAt(chain, i);
+      // Preserve preset instruments and other song-owned chain types.
+      if (before.isObject() && !Link::isEffect(before))
+        continue;
+      if (!Link::isEffect(before) && !Link::isEffect(after))
+        continue;
+      if (i >= shared.size())
+        shared.resize(i + 1);
+      shared[i] = Link::isEffect(after) ? after : juce::var{};
+    }
+    object->setProperty("strip", current.getProperty("strip", juce::var{}));
+    object->setProperty("chain", shared);
+    return Fanfare::RigSerializer::save(file, juce::JSON::toString(preset))
+        && applyLinkedStripProcessing(slotIdx, file, false, true);
+}
+
 void FanfareEngine::saveStripToFile(int slotIdx, const juce::File& file) 
 {
     SaveHistory::recordSave(file);
@@ -3152,13 +3248,18 @@ void FanfareEngine::loadPluginFromVarSmart(int slotIdx, int chainIdx, const juce
     if (currentPlugin && normalizePath(currentPath) == normalizedNewPath) {
       // Avoid redundant setStateInformation if the patch/state is identical.
       // This saves seconds/tens of seconds for heavy plugins (Kontakt, Omnisphere).
+      bool loadedStateMatches = false;
       {
         juce::ScopedLock sLock(stagingLock);
-        auto it = lastAppliedPluginStates.find(key);
-        if (it != lastAppliedPluginStates.end() && it->second == newStateBase64) {
-          logToFile("TRACE: Skipping setStateInformation for " + currentPlugin->getName() + " - state is unchanged.");
-          return;
-        }
+        const auto it = lastAppliedPluginStates.find(key);
+        loadedStateMatches = it != lastAppliedPluginStates.end() && it->second == newStateBase64;
+      }
+      // An AU may have changed since the host last applied state.
+      if (loadedStateMatches
+          && (!Fanfare::LinkedStripProcessing::isAudioUnitEffect(newPath)
+              || getPluginVar(currentPlugin).getProperty("state", "").toString() == newStateBase64)) {
+        logToFile("TRACE: Skipping setStateInformation for " + currentPlugin->getName() + " - state is unchanged.");
+        return;
       }
 
       juce::MemoryBlock blob;

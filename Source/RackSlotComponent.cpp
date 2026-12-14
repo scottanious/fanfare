@@ -2953,7 +2953,8 @@ void RackSlotComponent::showStripActionsMenu() {
                   if (safe == nullptr || safe->slot.linkedProcessing.getIdentity() != identity
                       || result.getResult() == juce::File{})
                     return;
-                  if (!safe->slot.linkedProcessing.link(result.getResult(), safe->slot.getStrip()))
+                  if (!safe->onApplyLinkedProcessing
+                      || !safe->onApplyLinkedProcessing(result.getResult(), true, false))
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                         "Shared strip processing", "Choose a single strip preset with saved processing.");
                 });
@@ -2961,7 +2962,8 @@ void RackSlotComponent::showStripActionsMenu() {
           }
           case 22:
           case 23:
-            if (!safe->slot.linkedProcessing.reload(safe->slot.getStrip(), r == 23))
+            if (!safe->onApplyLinkedProcessing
+                || !safe->onApplyLinkedProcessing(safe->slot.linkedProcessing.getPresetFile(), false, r == 23))
               juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                   "Shared strip processing", "The linked strip preset could not be read.");
             break;
@@ -2978,16 +2980,8 @@ void RackSlotComponent::showStripActionsMenu() {
                   if (result != 1 || safe == nullptr
                       || safe->slot.linkedProcessing.getIdentity() != identity)
                     return;
-                  auto preset = juce::JSON::parse(file);
-                  auto* object = preset.getDynamicObject();
-                  if (object != nullptr && preset.getProperty("strip", {}).isObject()) {
-                    const auto current = Fanfare::captureStrip(safe->slot.getStrip());
-                    object->setProperty("strip", Fanfare::LinkedStripProcessing::writeSettings(current));
-                    if (Fanfare::RigSerializer::save(file, juce::JSON::toString(preset))) {
-                      safe->slot.linkedProcessing.reload(safe->slot.getStrip(), true);
-                      return;
-                    }
-                  }
+                  if (safe->onUpdateLinkedPreset && safe->onUpdateLinkedPreset(file))
+                    return;
                   juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                       "Shared strip processing", "Could not update the linked strip preset.");
                 });

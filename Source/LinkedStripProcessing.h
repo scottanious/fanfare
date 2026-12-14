@@ -25,11 +25,7 @@ public:
     }
 
     static juce::var readPreset(const juce::File& file) {
-        if (!file.hasFileExtension("orstrip") || !file.existsAsFile())
-            return {};
-        const auto preset = juce::JSON::parse(file);
-        const auto strip = preset.getProperty("strip", {});
-        return strip.isObject() ? strip : juce::var{};
+        return readPresetFile(file).getProperty("strip", juce::var{});
     }
 
     bool link(const juce::File& file, FanfareDSP::ChannelStripProcessor& dsp) {
@@ -45,13 +41,18 @@ public:
     }
 
     ChannelStripSettings restore(const juce::var& saved, const ChannelStripSettings& fallback) {
+        return restore(saved, fallback, readPresetFile(fileFor(saved.getProperty("path", "").toString())));
+    }
+
+    ChannelStripSettings restore(const juce::var& saved, const ChannelStripSettings& fallback,
+                                 const juce::var& presetFile) {
         identity = juce::Uuid();
         path = saved.getProperty("path", "").toString();
         overrides = saved.getProperty("overrides", {}).clone();
         if (!overrides.isObject())
             overrides = juce::var(new juce::DynamicObject());
         auto effective = writeSettings(fallback);
-        const auto preset = readPreset(fileFor(path));
+        const auto preset = presetFile.getProperty("strip", juce::var{});
         shared = juce::var();
         if (preset.isObject()) {
             ChannelStripSettings base;
@@ -104,7 +105,132 @@ public:
         return true;
     }
 
+    static bool isAudioUnitEffect(const juce::String& path) {
+        return path.trim().startsWithIgnoreCase("AudioUnit:Effects/");
+    }
+
+    static juce::var readPresetFile(const juce::File& file) {
+        if (!file.hasFileExtension("orstrip") || !file.existsAsFile())
+            return {};
+        const auto preset = juce::JSON::parse(file);
+        return preset.getProperty("strip", juce::var{}).isObject() ? preset : juce::var{};
+    }
+
+    static juce::var entryAt(const juce::var& chain, int index) {
+        if (const auto* entries = chain.getArray())
+            return (*entries)[index];
+        return {};
+    }
+
+    static bool isEffect(const juce::var& entry) {
+        return isAudioUnitEffect(entry.getProperty("path", "").toString());
+    }
+
+    static bool sameEffect(const juce::var& a, const juce::var& b) {
+        return a.getProperty("path", "").toString() == b.getProperty("path", "").toString()
+            && a.getProperty("state", "").toString() == b.getProperty("state", "").toString();
+    }
+
+    struct AudioUnits {
+        juce::var chain;
+        juce::Array<juce::var> overrides;
+    };
+
+    static AudioUnits resolveAudioUnits(const juce::var& link, const juce::var& songChain,
+                                        const juce::var& preset, bool relink = false) {
+        AudioUnits result{songChain.clone(), {}};
+        const auto sharedChain = preset.getProperty("chain", juce::var{});
+        const auto stored = link.getProperty("audioUnitOverrides", juce::var{});
+        if (const auto* entries = stored.getArray())
+            result.overrides = *entries;
+
+        // Legacy links kept AU state in the song. Preserve divergent copies.
+        if (!stored.isArray() || relink) {
+            for (int i = 0; i < songChain.size(); ++i) {
+                const auto own = entryAt(songChain, i);
+                const auto shared = entryAt(sharedChain, i);
+                if (isEffect(own) && (own.getProperty("path", "") != shared.getProperty("path", "")
+                                     || (!relink && !sameEffect(own, shared))))
+                    result.overrides.addIfNotAlreadyThere(i);
+            }
+        }
+
+        if (!preset.isObject())
+            return result;
+
+        for (int i = 0; i < juce::jmax(songChain.size(), sharedChain.size()); ++i) {
+            const auto own = entryAt(songChain, i);
+            const auto shared = entryAt(sharedChain, i);
+            if (result.overrides.contains(i) || (own.isObject() && !isEffect(own)))
+                continue;
+            if (!isEffect(shared) && !isEffect(own))
+                continue;
+
+            auto inherited = isEffect(shared) ? shared.clone() : juce::var{};
+            if (inherited.isObject() && own.isObject()) {
+                // Keep the song's socket controls when inheriting AU state.
+                auto* object = inherited.getDynamicObject();
+                for (const auto* property : {"lowNote", "highNote", "level", "enabled", "midiChannel", "parallel"}) {
+                    object->removeProperty(property);
+                    if (own.hasProperty(property))
+                        object->setProperty(property, own.getProperty(property, juce::var{}));
+                }
+            }
+            if (i >= result.chain.size())
+                result.chain.resize(i + 1);
+            result.chain[i] = inherited;
+        }
+        return result;
+    }
+
+    // Both the builder and the live rack use this snapshot of the preset.
+    static void prepareSong(juce::var& song) {
+        auto channels = song.getProperty("channels", juce::var{});
+        if (auto* slots = channels.getArray()) {
+            for (auto& slot : *slots) {
+                const auto link = slot.getProperty("processingLink", juce::var{});
+                if (!link.isObject() || slot.hasProperty("_linkedStripPreset"))
+                    continue;
+                const auto preset = readPresetFile(fileFor(link.getProperty("path", "").toString()));
+                const auto resolved = resolveAudioUnits(link, slot.getProperty("chain", juce::var{}), preset);
+                auto* object = slot.getDynamicObject();
+                object->setProperty("_linkedStripPreset", preset);
+                object->setProperty("chain", resolved.chain);
+                object->setProperty("_linkedAudioUnitOverrides", resolved.overrides);
+            }
+        }
+    }
+
+    void setAudioUnitBaseline(const AudioUnits& effective, const juce::var& preset) {
+        audioUnitBaseline = effective.chain;
+        sharedAudioUnits = preset.getProperty("chain", juce::var{});
+        audioUnitOverrides = effective.overrides;
+    }
+
+    juce::var save(const ChannelStripSettings& current, const juce::var& liveChain) const {
+        auto link = save(current);
+        if (auto* object = link.getDynamicObject()) {
+            auto saved = audioUnitOverrides;
+            for (int i = 0; i < juce::jmax(liveChain.size(), audioUnitBaseline.size()); ++i) {
+                const auto live = entryAt(liveChain, i);
+                const auto before = entryAt(audioUnitBaseline, i);
+                if ((!isEffect(live) && !isEffect(before)) || sameEffect(live, before))
+                    continue;
+                // Keep an explicit removal even if the shared preset is temporarily missing.
+                if (isEffect(live) && sameEffect(live, entryAt(sharedAudioUnits, i)))
+                    saved.removeAllInstancesOf(i);
+                else
+                    saved.addIfNotAlreadyThere(i);
+            }
+            object->setProperty("audioUnitOverrides", saved);
+        }
+        return link;
+    }
+
 private:
+    juce::var audioUnitBaseline, sharedAudioUnits;
+    juce::Array<juce::var> audioUnitOverrides;
+
     static bool same(const juce::var& left, const juce::var& right) {
         if (left.isArray() || right.isArray())
             return juce::JSON::toString(left, true) == juce::JSON::toString(right, true);

@@ -1025,6 +1025,17 @@ void MainComponent::setupSlotComponents() {
       showCCMappingWindow(this, *slot, autoArmLearn, slot->getName());
     };
 
+    comp->onApplyLinkedProcessing = [this, i, comp](const auto& file, bool newLink, bool resetOverrides) {
+      const bool applied = engine.applyLinkedStripProcessing(i, file, newLink, resetOverrides);
+      comp->repaint();
+      return applied;
+    };
+    comp->onUpdateLinkedPreset = [this, i, comp](const auto& file) {
+      const bool updated = engine.updateLinkedStripPreset(i, file);
+      comp->repaint();
+      return updated;
+    };
+
     // Save Strip to File
     comp->onSaveStrip = [this, i] {
       fileChooser = std::make_unique<juce::FileChooser>(

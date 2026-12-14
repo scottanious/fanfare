@@ -1294,6 +1294,8 @@ void importRigFromSong(const Fanfare::Song& song) {
 
   
 Fanfare::SongSlot exportSlot(int slotIdx);
+bool applyLinkedStripProcessing(int slotIdx, const juce::File& file, bool newLink, bool resetOverrides);
+bool updateLinkedStripPreset(int slotIdx, const juce::File& file);
 void importSlot(int slotIdx, const Fanfare::SongSlot& songSlot);
 // Apply a SongSlot preset directly (e.g. from drag-and-drop). Thread-safe:
   // takes the engine lock.
