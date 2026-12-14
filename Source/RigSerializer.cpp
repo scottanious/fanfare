@@ -175,7 +175,7 @@ SongClickSettings RigSerializer::readSongClickSettings(const juce::var& rig) {
     const auto signature = rig.getProperty("clickBeatsPerBar", {});
     if (isNumeric(signature)) {
         const double beats = signature;
-        if (beats == 2 || beats == 3 || beats == 4 || beats == 6)
+        if (beats == 1 || beats == 2 || beats == 3 || beats == 4 || beats == 6)
             click.beatsPerBar = static_cast<int>(beats);
     }
     const auto mode = rig.getProperty("clickMode", {});

@@ -236,6 +236,31 @@ void runDefectRegressionTests(CheckFn&& check) {
               "Song click: loading a song keeps external MIDI clock in charge of live tempo");
     }
 
+    {
+        FanfareEngine eng;
+        eng.getClickTrack().setBeatsPerBar(1);
+        const auto click = Fanfare::RigSerializer::readSongClickSettings(
+            juce::JSON::parse(eng.exportRigToJson()));
+        check(click.beatsPerBar == 1, "Song click: 1/1 survives a song round trip");
+
+        Fanfare::IemClickTrack unaccented, accented;
+        unaccented.setBeatsPerBar(1);
+        for (auto* track : {&unaccented, &accented}) {
+            track->prepare(48000.0);
+            track->setBpm(120.0f);
+            track->setEnabled(true);
+        }
+        juce::AudioBuffer<float> plain(1, 25024), normal(1, 1024);
+        plain.clear();
+        normal.clear();
+        unaccented.processIntoIem(plain, plain.getNumSamples());
+        accented.processIntoIem(normal, normal.getNumSamples());
+        const auto* p = plain.getReadPointer(0);
+        const auto* n = normal.getReadPointer(0);
+        check(std::equal(p, p + 1024, p + 24000) && !std::equal(p, p + 1024, n),
+              "1/1 renders equal ticks with the unaccented click sound");
+    }
+
     // Defect 1: compMakeupDb & compPreset persist through rig, scene, strip, and RigSerializer
     {
         FanfareEngine eng;
