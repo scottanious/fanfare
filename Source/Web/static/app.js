@@ -71,7 +71,7 @@
   let currentStatus = {
     activePreset: "DEFAULT SONG",
     setlist: [],
-    activeSetlistIndex: 0,
+    activeSetlistIndex: -1,
     isPreloaded: false,
     isPreloading: false,
     preloadName: "",
@@ -355,7 +355,9 @@
 
     if (songPosBadge) {
       if (setlist.length > 0) {
-        songPosBadge.innerText = `SONG ${activeIdx + 1} OF ${setlist.length}`;
+        songPosBadge.innerText = activeIdx >= 0
+          ? `SONG ${activeIdx + 1} OF ${setlist.length}`
+          : `SETLIST / ${setlist.length} SONGS`;
       } else {
         songPosBadge.innerText = `SINGLE SONG`;
       }
@@ -364,10 +366,12 @@
     // Up Next Tile & Next Button Highlighting
     if (nextSongName && upNextPill) {
       if (setlist.length > 0) {
-        const nextIdx = activeIdx + 1;
-        if (nextIdx < setlist.length) {
-          nextSongName.innerText = setlist[nextIdx];
-          if (isPreloaded) {
+        if (preloadIdx >= 0 && preloadIdx < setlist.length) {
+          nextSongName.innerText = setlist[preloadIdx];
+          if (currentStatus.nextSetlistSongMissing) {
+            upNextPill.className = "up-next-pill";
+            upNextLabel.innerText = "MISSING:";
+          } else if (isPreloaded) {
             upNextPill.className = "up-next-pill preloaded";
             upNextLabel.innerText = "READY NEXT:";
           } else if (isPreloading) {
@@ -404,6 +408,7 @@
 
     // Hero Next Button Glow
     if (hudNextBtn) {
+      hudNextBtn.disabled = preloadIdx < 0;
       hudNextBtn.classList.toggle('ready', isPreloaded);
       if (hudNextBtnText) {
         hudNextBtnText.innerText = isPreloaded ? "NEXT (READY)" : "NEXT";
