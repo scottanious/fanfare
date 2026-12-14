@@ -146,7 +146,7 @@ public:
             juce::MessageManager::getInstance()->callAsync([st, clearDone]() {
                 if (st->alive->load(std::memory_order_acquire) &&
                     (!st->engineAlive || st->engineAlive->load(std::memory_order_acquire)))
-                    st->engine->clearAllRacks();
+                    st->engine->clearAllRacks(true);
                 clearDone->signal();
             });
             bool cleared = false;

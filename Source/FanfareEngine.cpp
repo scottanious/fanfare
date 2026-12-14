@@ -1858,7 +1858,7 @@ void FanfareEngine::applyRig(const juce::var &song)
     bool fresh = (bool)rig.getProperty("freshBuild", false);
     currentRigFreshBuild.store(fresh);
     if (fresh && !hasStagedPlugins()) {
-      clearAllRacks();
+      clearAllRacks(true);
     }
 
     songMasterEffects = rig.getProperty("_songMasterEffects", {});
@@ -2468,36 +2468,11 @@ Fanfare::Song FanfareEngine::getSongRepresentation(const juce::String& songName 
     song.click = {getSongClickBpm(), iemClick.getBeatsPerBar()};
     song.freshBuild = currentRigFreshBuild.load();
 
-    // FOH FX
-    for (auto& p : fohPluginChain) {
-        Fanfare::PluginState ps;
-        if (p) {
-            ps.name = p->getName();
-            ps.path = p->getPluginDescription().fileOrIdentifier;
-            juce::MemoryBlock blob;
-            FanfareLog::safeExecutePluginCall([&]() {
-                p->getStateInformation(blob);
-            }, "getStateInformation (" + p->getName() + ")");
-            ps.stateBase64 = blob.toBase64Encoding();
-            ps.uid = p->getPluginDescription().uniqueId;
-        }
-        song.fohFx.push_back(ps);
-    }
-
-    // IEM FX
-    for (auto& p : iemPluginChain) {
-        Fanfare::PluginState ps;
-        if (p) {
-            ps.name = p->getName();
-            ps.path = p->getPluginDescription().fileOrIdentifier;
-            juce::MemoryBlock blob;
-            FanfareLog::safeExecutePluginCall([&]() {
-                p->getStateInformation(blob);
-            }, "getStateInformation (" + p->getName() + ")");
-            ps.stateBase64 = blob.toBase64Encoding();
-            ps.uid = p->getPluginDescription().uniqueId;
-        }
-        song.iemFx.push_back(ps);
+    const auto masterEffects = songMasterEffects.isObject() ? songMasterEffects : captureMasterEffects();
+    Fanfare::Song effectState;
+    if (Fanfare::RigSerializer::varToSong(masterEffects, effectState)) {
+      song.fohFx = std::move(effectState.fohFx);
+      song.iemFx = std::move(effectState.iemFx);
     }
 
     // Channels/Slots
@@ -3685,7 +3660,7 @@ void FanfareEngine::clearMasterChains()
 
   
 
-void FanfareEngine::clearAllRacks() 
+void FanfareEngine::clearAllRacks(bool preserveRoomEffects)
 {
     struct ReapFlushOnExit {
       FanfareEngine &eng;
@@ -3698,20 +3673,29 @@ void FanfareEngine::clearAllRacks()
 
     juce::ScopedLock sl(lock);
     for (auto &slot : slots) {
-      if (slot)
+      if (slot) {
         slot->clearChain(&pendingReapPlugins);
+        slot->linkedProcessing = {};
+      }
     }
     for (auto &slot : auxReturns) {
       if (slot)
         slot->clearChain(&pendingReapPlugins);
     }
-    songMasterEffects = {};
-    clearMasterChains();
+    if (preserveRoomEffects && songMasterEffects.isObject()) {
+      auto* empty = new juce::DynamicObject();
+      for (const auto* key : {"fohFx", "iemFx"})
+        empty->setProperty(key, juce::Array<juce::var>{});
+      songMasterEffects = juce::var(empty);
+    } else {
+      songMasterEffects = {};
+      clearMasterChains();
+    }
     {
       juce::ScopedLock sLock(stagingLock);
       lastAppliedPluginStates.clear();
     }
-    logToFile("TRACE: clearAllRacks() completed - all slot and master plugins unloaded.");
+    logToFile("TRACE: clearAllRacks() completed.");
   }
 
 void FanfareEngine::clearSlotChain(int slotIdx) {

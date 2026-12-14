@@ -1363,7 +1363,7 @@ void clearMasterChains();
 bool findPrimaryPluginDescription(const juce::String &path,
                                   juce::PluginDescription &outDesc,
                                   juce::String &outError);
-void clearAllRacks();
+void clearAllRacks(bool preserveRoomEffects = false);
 void clearSlotChain(int slotIdx);
 bool isCurrentRigFreshBuild() const { return currentRigFreshBuild.load(); }
   
