@@ -2582,6 +2582,10 @@ void MainComponent::showStageMixerControls(juce::Component& anchor) {
   menu.addSubMenu("Apply fader profile to FOH", presets, !profiles.empty());
   menu.addSubMenu("Import current song controls", Fanfare::stageControlSourceMenu(setup, importBase),
                   !current.empty());
+  const bool hasSharedOverrides = std::any_of(current.begin(), current.end(), [&](const auto& item) {
+    return manager.getControl(item.action, item.strip).has_value();
+  });
+  menu.addItem(1, "Use shared controls in this song...", hasSharedOverrides);
   for (int strip = 1; strip < engine.getActiveSlotLimit(); ++strip) {
     juce::PopupMenu stripMenu;
     for (const auto& [action, label] : {std::pair{StageControl::foh, "FOH Level"},
@@ -2608,7 +2612,22 @@ void MainComponent::showStageMixerControls(juce::Component& anchor) {
         auto& stage = Fanfare::StageSetupManager::getInstance();
         if (choice == 0 || safe == nullptr || owner == nullptr || stage.getActiveSetupId() != setup.id)
           return;
-        if (choice >= profileBase) {
+        if (choice == 1) {
+          juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+              .withTitle("Use Shared Mixer Controls")
+              .withMessage("Use " + setup.name + " for the mixer controls that both this song "
+                           "and the setup have mapped? Save the song to keep this choice.")
+              .withButton("Use Stage Setup").withButton("Cancel").withAssociatedComponent(owner.getComponent()),
+              [safe, file, setup, current](int result) {
+                auto& manager = Fanfare::StageSetupManager::getInstance();
+                if (result != 1 || safe == nullptr || safe->currentRigFile != file
+                    || manager.getActiveSetupId() != setup.id)
+                  return;
+                for (const auto& binding : current)
+                  if (manager.getControl(binding.action, binding.strip))
+                    safe->engine.inheritStageMixerControl(binding.action, binding.strip);
+              });
+        } else if (choice >= profileBase) {
           const int profileIndex = (choice - profileBase) / roleCount;
           if (!juce::isPositiveAndBelow(profileIndex, (int)profiles.size()))
             return;
