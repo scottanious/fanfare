@@ -160,6 +160,8 @@ public:
   void showBackupKeyboardDialog();
   void showStageSetupsDialog();
   void applyStageSetup(const Fanfare::StageSetupProfile &setup);
+  void refreshStageOutputRouting();
+  void changeOutputPair(bool forFoh, int channel);
   void showConfigOverlay();
   void setActiveMidiNoteLearner(juce::Component* learner) {
     activeMidiNoteLearner = learner;
