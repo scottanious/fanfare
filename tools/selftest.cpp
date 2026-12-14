@@ -24,6 +24,7 @@
 #include "SamplerDragPayloads.h"
 #include "StageKeyboardDock.h"
 #include "StageSetupManager.h"
+#include "SetlistManager.h"
 #include "OutOfProcessPluginScanner.h"
 #include "PluginQuarantine.h"
 #include "RigBuilder.h"
@@ -191,6 +192,65 @@ void runDefectRegressionTests(CheckFn&& check) {
               "OutOfProcessPluginScanner: hung worker is detected and terminated cleanly");
 
         tempDir.deleteRecursively();
+    }
+
+    {
+        auto& list = Fanfare::SetlistManager::getInstance();
+        auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                        .getNonexistentChildFile("fanfare-setlist", "");
+        temp.createDirectory();
+        const auto first = temp.getChildFile("First.json");
+        const auto second = temp.getChildFile("Second.json");
+        const auto missing = temp.getChildFile("Missing.json");
+        first.replaceWithText("{}");
+        second.replaceWithText("{}");
+        list.importAssignments({first.getFullPathName(), "", missing.getFullPathName(),
+                                first.getFullPathName(), second.getFullPathName()});
+        const auto entries = list.getEntries();
+        check(entries.size() == 4 && entries[0].id != entries[2].id
+                  && list.getStepIndex(1) == 0,
+              "Setlist imports assigned entries and distinguishes repeated songs");
+        list.setActiveEntry(entries[0].id);
+        check(list.getStepIndex(1) == 1 && list.getNextPreloadTarget() == missing,
+              "Next and preload resolve the same missing song without silently skipping it");
+        list.moveSetupUp(2);
+        list.setActiveEntry(entries[2].id);
+        check(list.getActiveIndex() == 1 && list.getNextPreloadTarget() == missing,
+              "Setlist keeps the selected occurrence through a reorder");
+        list.setActiveEntry(entries[3].id);
+        check(list.getStepIndex(1) == -1 && list.getNextPreloadTarget() == juce::File{},
+              "Next and preload stop at the end of the setlist");
+        list.removeSetup(3);
+        check(list.getActiveIndex() == -1 && list.getStepIndex(1) == -1,
+              "Removing the last playing entry does not jump back to the first");
+        list.setActiveEntry(entries[2].id);
+        const auto saved = temp.getChildFile("Set.orsetlist");
+        check(list.saveSetlist(saved), "Shared setlist saves successfully");
+        const auto session = list.sessionState();
+        list.clearSetlist();
+        check(list.loadSetlist(saved) && list.getActiveIndex() == -1
+                  && list.getSetupsSnapshot() == juce::Array<juce::File>{first, first, missing},
+              "Setlist saves order separately from live position");
+        check(list.restoreSession(session) && list.getActiveIndex() == 1
+                  && list.getCurrentSetlistFile() == saved,
+              "Reopening a live session restores the setlist and repeated occurrence");
+        const auto moved = temp.getChildFile("Moved.json");
+        check(first.moveFileTo(moved), "Setlist relocation fixture moves the original song");
+        list.songMoved(first, moved);
+        check(list.getSetupsSnapshot() == juce::Array<juce::File>{moved, moved, missing}
+                  && list.loadSetlist(saved)
+                  && list.getSetupsSnapshot() == juce::Array<juce::File>{moved, moved, missing},
+              "An in-app song move updates duplicate entries and previously saved setlists");
+        const auto map = temp.getChildFile("Old.orset");
+        auto* oldMap = new juce::DynamicObject();
+        oldMap->setProperty("setup_1", first.getFullPathName());
+        oldMap->setProperty("setup_3", second.getFullPathName());
+        map.replaceWithText(juce::JSON::toString(juce::var(oldMap)));
+        check(list.loadSetlist(map) && list.getCurrentSetlistFile() == juce::File{}
+                  && list.getSetupsSnapshot() == juce::Array<juce::File>{moved, second},
+              "Legacy queue maps can be imported as ordered, unsaved setlists");
+        list.clearSetlist();
+        temp.deleteRecursively();
     }
 
     {
