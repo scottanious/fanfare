@@ -3623,30 +3623,33 @@ void runSoundFontSlotTests(CheckFn&& check) {
         check(eng.getFohOutputOffset() == 4 && eng.getIemOutputOffset() == 0,
               "The song's legacy pairs remain available without a hardware setup override");
 
+        // A fresh engine isolates the output routing from the post-load mute
+        // used to drain plug-in tails when changing a song.
+        FanfareEngine renderEngine;
         constexpr int frames = 512;
-        eng.prepareToPlay(frames, 48000.0);
+        renderEngine.prepareToPlay(frames, 48000.0);
         juce::AudioBuffer<float> output(4, frames);
         auto* channels = output.getArrayOfWritePointers();
         float peaks[4]{};
         const auto render = [&](int available) {
             std::fill(std::begin(peaks), std::end(peaks), 0.0f);
-            eng.getClickTrack().setEnabled(false);
-            eng.getClickTrack().setEnabled(true);
+            renderEngine.getClickTrack().setEnabled(false);
+            renderEngine.getClickTrack().setEnabled(true);
             juce::MidiBuffer midi;
             for (int i = 0; i < 6; ++i) {
-                eng.processAudio(nullptr, 0, channels, available, frames, midi);
+                renderEngine.processAudio(nullptr, 0, channels, available, frames, midi);
                 for (int j = 0; j < available; ++j)
                     peaks[j] = juce::jmax(peaks[j], output.getMagnitude(j, 0, frames));
             }
         };
-        eng.setStageOutputRouting(true, 0, 2, false);
+        renderEngine.setStageOutputRouting(true, 0, 2, false);
         render(4);
         check(peaks[0] < 1.0e-5f && peaks[2] > 1.0e-3f,
               "An isolated Click renders to dedicated IEM, with no signal on FOH");
-        eng.setStageOutputRouting(true, 0, 0, false);
+        renderEngine.setStageOutputRouting(true, 0, 0, false);
         render(2);
         check(peaks[0] < 1.0e-5f, "A mistakenly shared IEM pair cannot leak Click to FOH");
-        eng.setStageOutputRouting(true, 0, 0, true);
+        renderEngine.setStageOutputRouting(true, 0, 0, true);
         render(2);
         check(peaks[0] > 1.0e-3f, "Explicit headphone practice shares Click on the main output");
     }
