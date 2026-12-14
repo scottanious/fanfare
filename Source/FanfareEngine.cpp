@@ -1460,6 +1460,7 @@ void FanfareEngine::loadPluginList()
       st->setProperty("allowedCCs", ccList);
 
       // CC-controlled faders + per-slot MIDI channel override (new in v2)
+      st->setProperty("stageMixerScopes", true);
       st->setProperty("fohCC", s->getFohCC());
       st->setProperty("iemCC", s->getIemCC());
       st->setProperty("muteCC", s->getMuteCC());
@@ -1764,6 +1765,35 @@ void FanfareEngine::loadPluginList()
 
   
 
+std::vector<Fanfare::StageControlBinding> FanfareEngine::getSongMixerControls()
+{
+    using Fanfare::StageControl;
+    std::vector<Fanfare::StageControlBinding> controls;
+    for (int i = 0; i < getActiveSlotLimit(); ++i) {
+      const auto* slot = getSlot(i);
+      for (const auto& [action, cc] : {std::pair{StageControl::foh, slot->getFohCC()},
+                                      std::pair{StageControl::iem, slot->getIemCC()},
+                                      std::pair{StageControl::mute, slot->getMuteCC()}})
+        if (cc >= 0)
+          controls.push_back({action, i, {}, cc});
+    }
+    return controls;
+}
+
+void FanfareEngine::inheritStageMixerControl(Fanfare::StageControl action, int strip)
+{
+    using Fanfare::StageControl;
+    if (!juce::isPositiveAndBelow(strip, getNumSlots()))
+      return;
+    auto* slot = getSlot(strip);
+    if (action == StageControl::foh)
+      slot->setFohCC(RackSlot::kInheritMixerCc);
+    else if (action == StageControl::iem)
+      slot->setIemCC(RackSlot::kInheritMixerCc);
+    else if (action == StageControl::mute)
+      slot->setMuteCC(RackSlot::kInheritMixerCc);
+}
+
 void FanfareEngine::applyRig(const juce::var &rig) 
 {
     if (!rig.isObject())
@@ -1859,6 +1889,7 @@ void FanfareEngine::applyRig(const juce::var &rig)
     }
 
     // Channels
+    legacyMixerReview = false;
     if (auto *chanArr = rig.getProperty("channels", juce::var()).getArray()) {
       int numSlots = (int)slots.size();
       int numNodes = chanArr->size();
@@ -1918,9 +1949,19 @@ void FanfareEngine::applyRig(const juce::var &rig)
         s->setAllowedCCs(allowed);
 
         // CC-controlled faders + per-slot MIDI channel override (v2)
-        s->setFohCC(v.getProperty("fohCC", -1));
-        s->setIemCC(v.getProperty("iemCC", -1));
-        s->setMuteCC(v.getProperty("muteCC", -1));
+        using Fanfare::StageControl;
+        auto& stage = Fanfare::StageSetupManager::getInstance();
+        const bool explicitScopes = (bool)v.getProperty("stageMixerScopes", false);
+        const auto mixerCC = [&](StageControl action, const char* property) {
+          const int saved = v.getProperty(property, RackSlot::kInheritMixerCc);
+          const auto shared = stage.getControl(action, i);
+          const int resolved = stage.resolveLegacyMixerCC(saved, explicitScopes, shared);
+          legacyMixerReview |= !explicitScopes && resolved >= 0 && shared.has_value();
+          return resolved;
+        };
+        s->setFohCC(mixerCC(StageControl::foh, "fohCC"));
+        s->setIemCC(mixerCC(StageControl::iem, "iemCC"));
+        s->setMuteCC(mixerCC(StageControl::mute, "muteCC"));
         s->setSwapPair(v.getProperty("swapCC", -1), v.getProperty("swapA", -1),
                        v.getProperty("swapB", -1));
         s->setMidiChannelOverride(v.getProperty("midiChannel", -1));
@@ -2551,6 +2592,7 @@ Fanfare::SongSlot FanfareEngine::exportSlot(int slotIdx)
     songSlot.lowNote = s->getLowNote();
     songSlot.highNote = s->getHighNote();
     songSlot.allowedCCs = s->getAllowedCCs();
+    songSlot.stageMixerScopes = true;
     songSlot.fohCC = s->getFohCC();
     songSlot.iemCC = s->getIemCC();
     songSlot.muteCC = s->getMuteCC();

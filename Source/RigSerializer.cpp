@@ -283,6 +283,7 @@ bool RigSerializer::varToSong(const juce::var& rig, Song& out) {
             readSlotMidiFilters(cv, slot);
             slot.lowNote = cv.getProperty("lowNote", 0);
             slot.highNote = cv.getProperty("highNote", 127);
+            slot.stageMixerScopes = (bool)cv.getProperty("stageMixerScopes", false);
             slot.fohCC = cv.getProperty("fohCC", -1);
             slot.iemCC = cv.getProperty("iemCC", -1);
             slot.muteCC = cv.getProperty("muteCC", -1);
@@ -575,6 +576,8 @@ juce::var RigSerializer::songToVar(const Song& song) {
             ccList += juce::String(cc) + ",";
         st->setProperty("allowedCCs", ccList);
 
+        if (s.stageMixerScopes)
+            st->setProperty("stageMixerScopes", true);
         st->setProperty("fohCC", s.fohCC);
         st->setProperty("iemCC", s.iemCC);
         st->setProperty("muteCC", s.muteCC);

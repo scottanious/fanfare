@@ -1285,6 +1285,12 @@ void importRigFromJson(const juce::String &json) {
     }
   }
 void applyRig(const juce::var &rig);
+std::vector<Fanfare::StageControlBinding> getSongMixerControls();
+void inheritStageMixerControl(Fanfare::StageControl action, int strip);
+bool needsLegacyMixerReview() const { return legacyMixerReview; }
+private:
+bool legacyMixerReview = false;
+public:
 void performLegacyMigration();
 Fanfare::Song getSongRepresentation(const juce::String& songName = "Current Rig");
 void importRigFromSong(const Fanfare::Song& song) {

@@ -159,6 +159,8 @@ public:
   void showPrePerformanceChecklist(bool fromLiveMode = false);
   void showBackupKeyboardDialog();
   void showStageSetupsDialog();
+  void reviewLegacyStageMixerControls();
+  void showStageMixerControls(juce::Component& anchor);
   void applyStageSetup(const Fanfare::StageSetupProfile &setup);
   void showConfigOverlay();
   void setActiveMidiNoteLearner(juce::Component* learner) {
@@ -534,6 +536,7 @@ private:
 
   juce::Label setupNameLabel{"setupNameLabel", "No song loaded"};
   juce::File currentRigFile;
+  std::set<std::pair<juce::String, juce::String>> reviewedStageMixerSongs;
   bool confirmOverwriteOnSave = true;
   juce::ToggleButton freshBuildToggle{"CLEAN SLATE"};
   juce::ToggleButton autoCollapseToggle{"STAGE COMPACT"};

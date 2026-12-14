@@ -202,7 +202,7 @@ public:
                     const bool differentTarget = existing.action != binding.action
                                               || existing.strip != binding.strip;
                     if (differentTarget && existing.cc == binding.cc
-                        && existing.channel == binding.channel
+                        && (existing.channel == 0 || binding.channel == 0 || existing.channel == binding.channel)
                         && physicalDeviceForRole(*setup, existing.role).equalsIgnoreCase(source))
                         return false;
                 }
@@ -229,7 +229,7 @@ public:
         const juce::SpinLock::ScopedLockType sl(controlLock);
         for (auto& entry : controlCache) {
             const auto& binding = entry.binding;
-            if (binding.cc != cc || binding.channel != channel
+            if (binding.cc != cc || (binding.channel != 0 && binding.channel != channel)
                 || !entry.device.equalsIgnoreCase(source))
                 continue;
             const bool isButton = binding.action == StageControl::mute || binding.action == StageControl::click;
@@ -246,6 +246,10 @@ public:
             return apply(binding, value, edge);
         }
         return false;
+    }
+
+    static int resolveLegacyMixerCC(int saved, bool explicitScope, const std::optional<StageControlBinding>& shared) {
+        return !explicitScope && saved >= 0 && shared && shared->cc == saved ? -1 : saved;
     }
 
     bool hasClickControl() const noexcept { return stageClickConfigured.load(std::memory_order_acquire); }
@@ -853,7 +857,7 @@ private:
                 if (action >= (int)StageControl::foh && action <= (int)StageControl::click
                     && (action == (int)StageControl::click ? strip == -1
                         : juce::isPositiveAndBelow(strip, FanfareConstants::kNumSlots))
-                    && juce::isPositiveAndBelow(cc, 128) && channel >= 1 && channel <= 16
+                    && juce::isPositiveAndBelow(cc, 128) && channel >= 0 && channel <= 16
                     && role.isNotEmpty()) {
                     p.controls.push_back({(StageControl)action, strip, role, cc, channel,
                                           (bool)control.getProperty("follow", false)});
