@@ -234,13 +234,20 @@ void runDefectRegressionTests(CheckFn&& check) {
         check(list.restoreSession(session) && list.getActiveIndex() == 1
                   && list.getCurrentSetlistFile() == saved,
               "Reopening a live session restores the setlist and repeated occurrence");
+        const auto moved = temp.getChildFile("Moved.json");
+        check(first.moveFileTo(moved), "Setlist relocation fixture moves the original song");
+        list.songMoved(first, moved);
+        check(list.getSetupsSnapshot() == juce::Array<juce::File>{moved, moved, missing}
+                  && list.loadSetlist(saved)
+                  && list.getSetupsSnapshot() == juce::Array<juce::File>{moved, moved, missing},
+              "An in-app song move updates duplicate entries and previously saved setlists");
         const auto map = temp.getChildFile("Old.orset");
         auto* oldMap = new juce::DynamicObject();
         oldMap->setProperty("setup_1", first.getFullPathName());
         oldMap->setProperty("setup_3", second.getFullPathName());
         map.replaceWithText(juce::JSON::toString(juce::var(oldMap)));
         check(list.loadSetlist(map) && list.getCurrentSetlistFile() == juce::File{}
-                  && list.getSetupsSnapshot() == juce::Array<juce::File>{first, second},
+                  && list.getSetupsSnapshot() == juce::Array<juce::File>{moved, second},
               "Legacy queue maps can be imported as ordered, unsaved setlists");
         list.clearSetlist();
         temp.deleteRecursively();

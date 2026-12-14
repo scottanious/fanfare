@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 #include "FanfareEngine.h"
+#include "AppSettings.h"
 #include "RigLibrary.h"
 #include "RigBuilder.h"
 #include "RigSerializer.h"
@@ -197,6 +198,7 @@ public:
     // any cached preload if the user is loading a different file than what was
     // preloaded.
     void prepareForRigLoad(const juce::File& targetFile) {
+        songLoadInProgress = true;
         if (!preloaderThread)
             return;
         const bool exactMatchReady =
@@ -209,6 +211,15 @@ public:
             if (engine != nullptr)
                 engine->clearPreloadedCache();
         }
+    }
+
+    void finishRigLoad() {
+        // Even a matching warm build is now consumed. A repeated song may
+        // be the very next entry, so invalidate the old readiness indication.
+        if (preloaderThread)
+            preloaderThread->stopPreloading();
+        songLoadInProgress = false;
+        listChanged();
     }
 
     struct Entry {
@@ -321,6 +332,12 @@ public:
     }
 
     void songMoved(const juce::File& oldFile, const juce::File& newFile) {
+        auto& settings = AppSettings::getInstance();
+        auto moves = juce::JSON::parse(settings.getString("setlistSongMoves"));
+        if (!moves.isObject())
+            moves = juce::var(new juce::DynamicObject());
+        moves.getDynamicObject()->setProperty(oldFile.getFullPathName(), newFile.getFullPathName());
+        settings.setString("setlistSongMoves", juce::JSON::toString(moves, true));
         bool changed = false;
         {
             const juce::ScopedLock sl(setupsLock);
@@ -459,7 +476,7 @@ public:
     }
 
     void triggerPreloadOfNext() {
-        if (engine == nullptr || preloaderThread == nullptr)
+        if (songLoadInProgress || engine == nullptr || preloaderThread == nullptr)
             return;
 
         const auto nextFile = getNextPreloadTarget();
@@ -509,9 +526,25 @@ private:
     }
 
     static juce::File resolveSongPath(const juce::String& path) {
-        return juce::File::isAbsolutePath(path) ? juce::File(path)
-                                               : RigLibrary::getSongsDirectory().getChildFile(path);
+        const auto original = juce::File::isAbsolutePath(path) ? juce::File(path)
+                                    : RigLibrary::getSongsDirectory().getChildFile(path);
+        if (original.existsAsFile())
+            return original;
+        const auto moves = juce::JSON::parse(AppSettings::getInstance().getString("setlistSongMoves"));
+        juce::StringArray visited;
+        auto candidate = original;
+        while (!visited.contains(candidate.getFullPathName())) {
+            visited.add(candidate.getFullPathName());
+            const auto moved = moves.getProperty(candidate.getFullPathName(), "").toString();
+            if (!juce::File::isAbsolutePath(moved))
+                break;
+            candidate = juce::File(moved);
+            if (candidate.existsAsFile())
+                return candidate;
+        }
+        return original;
     }
+
 
     SetlistManager() {
         preloaderThread = std::make_unique<SetlistPreloaderThread>(nullptr);
@@ -531,6 +564,7 @@ private:
     std::optional<juce::Uuid> activeEntry;
     int resumeIndex = -1;
     juce::File currentSetlistFile, playingFile;
+    bool songLoadInProgress = false; // message thread
 
     JUCE_DECLARE_NON_COPYABLE(SetlistManager)
 };

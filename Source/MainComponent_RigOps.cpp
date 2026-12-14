@@ -287,58 +287,49 @@ void MainComponent::updatePreloadStatus() {
                                      i == nextIdx && sm.isPreloading());
   }
 
-  // A recent song-load outcome owns the segment briefly (showSongStatus) so
-  // the automatic preload text can't wipe it the instant it is set.
-  if (songStatusHoldUntil > juce::Time::getCurrentTime()) {
-    preloadStatusLabel.setVisible(true);
-    preloadStatusLabel.setText(heldSongStatus, juce::dontSendNotification);
-    return;
+  const bool missing = preloadTarget != juce::File{} && !preloadTarget.existsAsFile();
+  const bool atEnd = preloadTarget == juce::File{} && activeIdx >= 0;
+  juce::String capsule;
+  auto colour = ThemeManager::get(Theme::Role::textDim);
+  const auto name = preloadTarget.getFileNameWithoutExtension();
+  if (missing) {
+    capsule = "Missing: " + name;
+    colour = ThemeManager::get(Theme::Role::danger);
+  } else if (atEnd) {
+    capsule = "End of setlist";
+  } else if (nextIdx >= 0) {
+    if (sm.isPreloading()) {
+      capsule = "Next: " + name + " (loading...)";
+      colour = ThemeManager::get(Theme::Role::warn);
+    } else if (sm.isPreloaded()) {
+      capsule = "Next ready: " + name;
+      colour = ThemeManager::get(Theme::Role::ok);
+    } else if (sm.isPreloadFailed()) {
+      capsule = "Next: " + name + " (preload failed)";
+      colour = ThemeManager::get(Theme::Role::danger);
+    } else {
+      capsule = "Next: " + name;
+    }
   }
 
-  if (preloadTarget.existsAsFile()) {
+  const bool wasVisible = nextUpLabel.isVisible();
+  nextUpLabel.setText(capsule, juce::dontSendNotification);
+  nextUpLabel.setColour(juce::Label::textColourId, colour);
+  nextUpLabel.setVisible(capsule.isNotEmpty());
+  if (wasVisible != nextUpLabel.isVisible())
+    resized();
+
+  if (songStatusHoldUntil > juce::Time::getCurrentTime()) {
+    preloadStatusLabel.setText(heldSongStatus, juce::dontSendNotification);
     preloadStatusLabel.setVisible(true);
-    nextUpLabel.setVisible(true);
-    juce::String nextName = preloadTarget.getFileNameWithoutExtension();
-    juce::String capsuleText;
-    juce::Colour stateCol;
-    if (sm.isPreloading()) {
-      preloadStatusLabel.setText("Preloading next: " + nextName + "...",
-                                 juce::dontSendNotification);
-      capsuleText = "Next: " + nextName + " (loading...)";
-      stateCol = ThemeManager::get(Theme::Role::warn);
-    } else if (sm.isPreloaded()) {
-      preloadStatusLabel.setText("Next Ready: " + nextName,
-                                 juce::dontSendNotification);
-      capsuleText = "Next ready: " + nextName;
-      stateCol = ThemeManager::get(Theme::Role::ok);
-    } else if (sm.isPreloadFailed()) {
-      preloadStatusLabel.setText("Preload Failed: " + nextName,
-                                 juce::dontSendNotification);
-      capsuleText = "Next failed: " + nextName;
-      stateCol = ThemeManager::get(Theme::Role::danger);
-    } else {
-      preloadStatusLabel.setText("Next: " + nextName + " (Not Preloaded)",
-                                 juce::dontSendNotification);
-      capsuleText = "Next: " + nextName;
-      stateCol = ThemeManager::get(Theme::Role::textDim);
-    }
-    preloadStatusLabel.setColour(juce::Label::textColourId, stateCol);
-    nextUpLabel.setText(capsuleText, juce::dontSendNotification);
-    nextUpLabel.setColour(juce::Label::textColourId, stateCol);
   } else {
-    heldSongStatus = ""; // hold (if any) has expired
-    preloadStatusLabel.setText("", juce::dontSendNotification);
-    preloadStatusLabel.setVisible(false);
-    const bool hasNext = preloadTarget != juce::File{};
-    const bool atEnd = !hasNext && activeIdx >= 0;
-    nextUpLabel.setText(hasNext ? "Missing: " + preloadTarget.getFileNameWithoutExtension()
-                                : atEnd ? "End of setlist" : "",
-                        juce::dontSendNotification);
-    nextUpLabel.setColour(juce::Label::textColourId,
-                          ThemeManager::get(hasNext ? Theme::Role::danger : Theme::Role::textDim));
-    nextUpLabel.setVisible(hasNext || atEnd);
+    heldSongStatus.clear();
+    preloadStatusLabel.setText(capsule, juce::dontSendNotification);
+    preloadStatusLabel.setColour(juce::Label::textColourId, colour);
+    preloadStatusLabel.setVisible(capsule.isNotEmpty());
   }
 }
+
 
 void MainComponent::loadRigAsync(const juce::File &file,
                                  int buttonIndexForHighlight,
@@ -422,11 +413,6 @@ void MainComponent::loadRigAsync(const juce::File &file,
                     comp->setCollapsed(false);
                   safeThis->resized();
                 }
-                // Active-queue highlighting is driven by updatePreloadStatus()
-                // via the SetlistManager change broadcaster (setActiveIndex).
-                // Song status belongs in the wide preload segment (with a
-                // hold so preload text can't instantly wipe it); the left
-                // segment stays reserved for live MIDI readout.
                 safeThis->showSongStatus("SONG: " + message);
 
                 if (!failed.empty()) {
@@ -437,11 +423,12 @@ void MainComponent::loadRigAsync(const juce::File &file,
                 sm.setPlayingFile(file);
                 if (targetEntry)
                   sm.setActiveEntry(*targetEntry);
-                sm.triggerPreloadOfNext();
+                sm.finishRigLoad();
                 safeThis->updatePreloadStatus();
                 safeThis->persistSetlistSession();
               } else {
-                // Rollback-by-construction: current rig is untouched.
+                // The current song and cursor survive a failed switch.
+                Fanfare::SetlistManager::getInstance().finishRigLoad();
                 if (message == "Cancelled") {
                   safeThis->showSongStatus(
                       "SONG: Switch cancelled (current song unchanged)");
