@@ -362,12 +362,9 @@ void MainComponent::showRigDoctorModal(const juce::File &file) {
 }
 
 void MainComponent::showGigNotepadWindow() {
-  if (gigNotepadWindow != nullptr) {
-    gigNotepadWindow->toFront(true);
-    return;
-  }
-  gigNotepadWindow = std::make_unique<GigNotepadWindow>(
-      engine, [this] { gigNotepadWindow.reset(); });
+  if (gigNotepadWindow == nullptr)
+    gigNotepadWindow = std::make_unique<GigNotepadWindow>(engine, *this);
+  gigNotepadWindow->showWindow();
 }
 
 void MainComponent::hideLoadingOverlay() { loadingOverlay.reset(); }
@@ -865,7 +862,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int topLevelMenuIndex,
     m.addItem(menuItem(miSettings, "All settings..."));
     break;
   case 3: // Tools
-    m.addItem(menuItem(miNotepad, "Gig notepad", "Ctrl+N"));
+    m.addItem(menuItem(miNotepad, "Gig notepad & PDF charts", "Ctrl+N"));
     m.addItem(menuItem(miInspector, "Resource inspector"));
     m.addItem(menuItem(miSoundLibrary, "Sound library..."));
     m.addItem(menuItem(miRigDoctor, "Rig doctor (diagnose & repair)..."));

@@ -1,50 +1,75 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "AppSettings.h"
 #include "GigNotepadComponent.h"
 #include "ThemeManager.h"
 
 class GigNotepadWindow : public juce::DocumentWindow {
 public:
-    GigNotepadWindow(FanfareEngine& eng, std::function<void()> onClose)
-        : DocumentWindow("Fanfare Gig Notepad & Stage Notes",
+    GigNotepadWindow(FanfareEngine& engine, juce::Component& owner)
+        : DocumentWindow("Fanfare Gig Notepad & PDF Charts",
                          ThemeManager::get(Theme::Role::panel),
-                         DocumentWindow::closeButton | DocumentWindow::minimiseButton),
-          onCloseCallback(onClose)
+                         DocumentWindow::allButtons)
     {
         setUsingNativeTitleBar(true);
         setResizable(true, false);
-        setResizeLimits(400, 300, 1920, 1080);
+        setResizeLimits(400, 300, 8192, 8192);
 
-        auto* notepad = new GigNotepadComponent(eng);
-        notepad->setSize(650, 520);
-        setContentOwned(notepad, true);
+        setContentOwned(new GigNotepadComponent(engine), false);
 
-        centreWithSize(650, 520);
-        setVisible(true);
-        toFront(true);
+#if JUCE_MAC
+        installMacWindowControls(owner);
+#endif
+
+        const auto state = Fanfare::AppSettings::getInstance().getString("gigNotepadWindowState");
+        if (state.isEmpty() || !restoreWindowStateFromString(state))
+            centreAroundComponent(&owner, 650, 520);
     }
 
     ~GigNotepadWindow() override {
+        if (isVisible())
+            saveWindowPosition();
+#if JUCE_MAC
+        removeMacWindowControls();
+#endif
         clearContentComponent();
     }
 
+    void showWindow() {
+        setVisible(true);
+        setMinimised(false);
+        toFront(true);
+    }
+
     void closeButtonPressed() override {
-        if (onCloseCallback)
-            onCloseCallback();
+        saveWindowPosition();
+        if (isFullScreen())
+            setFullScreen(false);
+        setVisible(false);
     }
 
     void nextPdfPage() {
-        if (auto* c = dynamic_cast<GigNotepadComponent*>(getContentComponent()))
-            c->nextPdfPage();
+        if (isShowing() && !isMinimised())
+            static_cast<GigNotepadComponent*>(getContentComponent())->nextPdfPage();
     }
     void prevPdfPage() {
-        if (auto* c = dynamic_cast<GigNotepadComponent*>(getContentComponent()))
-            c->prevPdfPage();
+        if (isShowing() && !isMinimised())
+            static_cast<GigNotepadComponent*>(getContentComponent())->prevPdfPage();
     }
 
 private:
-    std::function<void()> onCloseCallback;
+#if JUCE_MAC
+    void installMacWindowControls(juce::Component& owner);
+    void removeMacWindowControls();
+    void* macWindowControls = nullptr;
+#endif
+
+    void saveWindowPosition() {
+        const auto state = getWindowStateAsString();
+        Fanfare::AppSettings::getInstance().setString("gigNotepadWindowState",
+                                                      state.startsWith("fs ") ? state.substring(3) : state);
+    }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GigNotepadWindow)
 };
