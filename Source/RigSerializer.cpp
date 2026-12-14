@@ -344,6 +344,7 @@ bool RigSerializer::varToSong(const juce::var& rig, Song& out) {
             if (auto* mp3Obj = cv.getProperty("mp3Player", juce::var()).getDynamicObject()) {
                 readMp3PlayerFromObject(mp3Obj, slot.mp3Player);
             }
+            slot.processingLink = cv.getProperty("processingLink", {});
             if (auto* so = cv.getProperty("strip", juce::var()).getDynamicObject())
                 readStripFromObject(juce::var(so), slot.strip, true);
 
@@ -592,6 +593,8 @@ juce::var RigSerializer::songToVar(const Song& song) {
         auto* stripObj = new juce::DynamicObject();
         writeStripToObject(*stripObj, s.strip, true);
         st->setProperty("strip", stripObj);
+        if (s.processingLink.isObject())
+            st->setProperty("processingLink", s.processingLink);
         auto* arpObj = new juce::DynamicObject();
         writeArpToObject(*arpObj, s.arpeggiator, false);
         st->setProperty("arpeggiator", arpObj);

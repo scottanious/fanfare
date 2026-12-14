@@ -2,6 +2,7 @@
 // FanfareEngine.h mechanically (see nov8mistral.md). Hot path (processAudio)
 // and small inline getters remain in the header.
 #include "FanfareEngine.h"
+#include "StageRoomEffects.h"
 #include "AppSettings.h"
 #include "OutOfProcessPluginScanner.h"
 #include "StripStateLive.h"
@@ -285,7 +286,8 @@ void FanfareEngine::loadScene(int index)
       }
 
       // DSP, Arpeggiator, Harmonizer
-      Fanfare::applyStrip(slot->getStrip(), st.strip, st.hasMusetteAndChannelMode, true, false);
+      if (!slot->linkedProcessing.isLinked())
+        Fanfare::applyStrip(slot->getStrip(), st.strip, st.hasMusetteAndChannelMode, true, false);
       Fanfare::applyArp(slot->getArpeggiator(), st.arp);
       Fanfare::applyHarm(slot->getHarmonizer(), st.harm);
 
@@ -1377,6 +1379,63 @@ void FanfareEngine::loadPluginList()
 
   
 
+juce::var FanfareEngine::captureMasterEffects() {
+    juce::ScopedLock sl(lock);
+    auto* result = new juce::DynamicObject();
+    const auto capture = [&](const auto& chain) {
+      juce::Array<juce::var> nodes;
+      for (const auto& plugin : chain)
+        nodes.add(plugin ? getPluginVar(plugin.get()) : juce::var{});
+      return nodes;
+    };
+    result->setProperty("fohFx", capture(fohPluginChain));
+    result->setProperty("iemFx", capture(iemPluginChain));
+    return juce::var(result);
+}
+
+void FanfareEngine::applyMasterEffects(const juce::var& data) {
+    for (const bool foh : {true, false}) {
+      const auto value = data.getProperty(foh ? "fohFx" : "iemFx", {});
+      const auto* nodes = value.getArray();
+      auto& chain = foh ? fohPluginChain : iemPluginChain;
+      const int size = nodes != nullptr ? nodes->size() : 0;
+      for (int index = 0; index < size; ++index) {
+        const auto& plugin = nodes->getReference(index);
+        if (plugin.isObject() && plugin.getProperty("path", "").toString().isNotEmpty())
+          loadPluginFromVarSmart(-1, index, plugin, foh);
+        else {
+          juce::SpinLock::ScopedLockType fx(masterFxLock);
+          if (juce::isPositiveAndBelow(index, (int)chain.size()) && chain[(size_t)index])
+            enqueueReapPlugin(std::move(chain[(size_t)index]));
+        }
+      }
+      juce::SpinLock::ScopedLockType fx(masterFxLock);
+      while ((int)chain.size() > size) {
+        if (chain.back())
+          enqueueReapPlugin(std::move(chain.back()));
+        chain.pop_back();
+      }
+    }
+}
+
+void FanfareEngine::applyStageRoomEffects(const juce::var& room) {
+    {
+      ScopedAudioQuietWindow quiet(*this);
+      if (!quiet.acquired())
+        return;
+      juce::ScopedLock sl(lock);
+      if (room.isObject()) {
+        if (!songMasterEffects.isObject())
+          songMasterEffects = captureMasterEffects();
+        applyMasterEffects(room);
+      } else if (songMasterEffects.isObject()) {
+        applyMasterEffects(songMasterEffects);
+        songMasterEffects = {};
+      }
+    }
+    flushReapQueue();
+}
+
 // --- Persistence (JSON / var) ---
   juce::String FanfareEngine::exportRigToJson() 
 {
@@ -1395,24 +1454,9 @@ void FanfareEngine::loadPluginList()
         *rig, {getSongClickBpm(), iemClick.getBeatsPerBar()});
     rig->setProperty("freshBuild", currentRigFreshBuild.load());
 
-    // Master FX
-    juce::Array<juce::var> fohNodes;
-    for (auto &p : fohPluginChain) {
-      if (p)
-        fohNodes.add(getPluginVar(p.get()));
-      else
-        fohNodes.add(juce::var());
-    }
-    rig->setProperty("fohFx", fohNodes);
-
-    juce::Array<juce::var> iemNodes;
-    for (auto &p : iemPluginChain) {
-      if (p)
-        iemNodes.add(getPluginVar(p.get()));
-      else
-        iemNodes.add(juce::var());
-    }
-    rig->setProperty("iemFx", iemNodes);
+    const auto masterEffects = songMasterEffects.isObject() ? songMasterEffects : captureMasterEffects();
+    for (const auto* bus : {"fohFx", "iemFx"})
+      rig->setProperty(bus, masterEffects.getProperty(bus, juce::Array<juce::var>{}));
 
     // Channels
     juce::Array<juce::var> channelNodes;
@@ -1469,7 +1513,10 @@ void FanfareEngine::loadPluginList()
 
       // Save Channel Strip Settings
       auto *stripObj = new juce::DynamicObject();
-      Fanfare::writeStripToObject(*stripObj, Fanfare::captureStrip(s->getStrip()), true);
+      const auto stripSettings = Fanfare::captureStrip(s->getStrip());
+      Fanfare::writeStripToObject(*stripObj, stripSettings, true);
+      if (s->linkedProcessing.isLinked())
+        st->setProperty("processingLink", s->linkedProcessing.save(stripSettings));
       st->setProperty("strip", stripObj);
 
       // Save Sampler Settings
@@ -1759,8 +1806,10 @@ void FanfareEngine::loadPluginList()
 
   
 
-void FanfareEngine::applyRig(const juce::var &rig) 
+void FanfareEngine::applyRig(const juce::var &song)
 {
+    auto rig = song.clone();
+    Fanfare::prepareRoomEffects(rig);
     if (!rig.isObject())
       return;
 
@@ -1812,46 +1861,8 @@ void FanfareEngine::applyRig(const juce::var &rig)
       clearAllRacks();
     }
 
-    // Master FX
-    // Master FX - Smart Loading
-    // Don't clear upfront - smart load handles replacement
-    if (auto *fohArr = rig.getProperty("fohFx", juce::var()).getArray()) {
-      for (int i = 0; i < fohArr->size(); ++i) {
-        auto v = fohArr->getReference(i);
-        if (v.isObject())
-          loadPluginFromVarSmart(-1, i, v, true);
-      }
-      // Defer destruction of any extra plugins beyond new chain size until after quietWindow
-      {
-        juce::SpinLock::ScopedLockType mfl(masterFxLock);
-        while (fohPluginChain.size() > fohArr->size()) {
-          if (fohPluginChain.back())
-            enqueueReapPlugin(std::move(fohPluginChain.back()));
-          fohPluginChain.pop_back();
-        }
-      }
-    } else {
-      clearMasterChain(true);
-    }
-
-    if (auto *iemArr = rig.getProperty("iemFx", juce::var()).getArray()) {
-      for (int i = 0; i < iemArr->size(); ++i) {
-        auto v = iemArr->getReference(i);
-        if (v.isObject())
-          loadPluginFromVarSmart(-1, i, v, false);
-      }
-      // Defer destruction of any extra plugins beyond new chain size until after quietWindow
-      {
-        juce::SpinLock::ScopedLockType mfl(masterFxLock);
-        while (iemPluginChain.size() > iemArr->size()) {
-          if (iemPluginChain.back())
-            enqueueReapPlugin(std::move(iemPluginChain.back()));
-          iemPluginChain.pop_back();
-        }
-      }
-    } else {
-      clearMasterChain(false);
-    }
+    songMasterEffects = rig.getProperty("_songMasterEffects", {});
+    applyMasterEffects(rig);
 
     // Channels
     if (auto *chanArr = rig.getProperty("channels", juce::var()).getArray()) {
@@ -1926,17 +1937,21 @@ void FanfareEngine::applyRig(const juce::var &rig)
           tgt = -1; // Enforce DAG: subgroup targets must be downstream slots (tgt > i)
         s->setOutputTarget(tgt);
 
-        // Load Channel Strip Settings
-        if (auto *stripObj =
-                v.getProperty("strip", juce::var()).getDynamicObject()) {
-          auto &strip = s->getStrip();
-          Fanfare::ChannelStripSettings cs;
-          Fanfare::readStripFromObject(juce::var(stripObj), cs, true);
-          Fanfare::applyStrip(strip, cs, true, false, false);
-          // Re-prepare first so sample rate is set before generating any built-in IR
+        auto& strip = s->getStrip();
+        const auto link = v.getProperty("processingLink", {});
+        const auto savedStrip = v.getProperty("strip", {});
+        s->linkedProcessing = {};
+        if (savedStrip.isObject() || link.isObject()) {
+          Fanfare::ChannelStripSettings settings;
+          Fanfare::readStripFromObject(savedStrip, settings, true);
+          if (link.isObject())
+            settings = s->linkedProcessing.restore(link, settings);
+          Fanfare::applyStrip(strip, settings, true, false, false);
           strip.prepare(currentSampleRate, currentBlockSize > 0 ? currentBlockSize : 8192);
-          if (cs.irPath.isNotEmpty())
-            strip.getIRReverb().loadPathOrPreset(cs.irPath);
+          if (settings.irPath.isNotEmpty())
+            strip.getIRReverb().loadPathOrPreset(settings.irPath);
+          else
+            strip.getIRReverb().clear();
         }
 
         // Restore Arpeggiator Settings
@@ -2197,6 +2212,7 @@ void FanfareEngine::applyRig(const juce::var &rig)
       }
       for (int i = numToLoad; i < numSlots; ++i) {
         auto s = slots[i].get();
+        s->linkedProcessing = {};
         s->setName("Slot " + juce::String(i + 1));
         s->setNameAuto(true);
         s->setIconIndex(0);
@@ -2215,6 +2231,7 @@ void FanfareEngine::applyRig(const juce::var &rig)
     } else {
       for (int i = 0; i < (int)slots.size(); ++i) {
         auto s = slots[i].get();
+        s->linkedProcessing = {};
         s->setName("Slot " + juce::String(i + 1));
         s->setNameAuto(true);
         s->setIconIndex(0);
@@ -2558,6 +2575,7 @@ Fanfare::SongSlot FanfareEngine::exportSlot(int slotIdx)
     songSlot.outputTarget = s->getOutputTarget();
 
     songSlot.strip = Fanfare::captureStrip(s->getStrip());
+    songSlot.processingLink = s->linkedProcessing.save(songSlot.strip);
     songSlot.arpeggiator = Fanfare::captureArp(s->getArpeggiator());
     songSlot.harmonizer = Fanfare::captureHarm(s->getHarmonizer());
 
@@ -2745,6 +2763,7 @@ void FanfareEngine::importSlot(int slotIdx, const Fanfare::SongSlot& songSlot)
     s->setOutputTarget(tgt);
 
     auto& stripData = s->getStrip();
+    s->linkedProcessing = {};
     Fanfare::applyStrip(stripData, songSlot.strip, true, false, false);
     stripData.prepare(currentSampleRate);
     if (songSlot.strip.irPath.isNotEmpty())
@@ -3686,6 +3705,7 @@ void FanfareEngine::clearAllRacks()
       if (slot)
         slot->clearChain(&pendingReapPlugins);
     }
+    songMasterEffects = {};
     clearMasterChains();
     {
       juce::ScopedLock sLock(stagingLock);

@@ -5,6 +5,7 @@
 #include "FanfareEngine.h"
 #include "RigBuilder.h"
 #include "RigSerializer.h"
+#include "StageRoomEffects.h"
 
 namespace Fanfare {
 
@@ -130,6 +131,7 @@ public:
             return;
         }
 
+        Fanfare::prepareRoomEffects(loaded.rig);
         // Clean Slate (freshBuild): If requested by the setup, completely unload
         // all existing plugins from the live rack first so that complex setups
         // (multi-Omnisphere, Kontakt + Zenology, heavy VSTs) build with full isolation.

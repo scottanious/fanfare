@@ -165,8 +165,10 @@ public:
                 }
             }
         };
-        collectMasterFx("fohFx", true);
-        collectMasterFx("iemFx", false);
+        if (!isPreload) {
+            collectMasterFx("fohFx", true);
+            collectMasterFx("iemFx", false);
+        }
 
         // Partition into TWO non-overlapping phases to prevent cross-thread AB-BA
         // deadlocks (Windows PE Loader Lock / vendor singleton mutex vs Win32 SendMessage):

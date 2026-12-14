@@ -2902,6 +2902,14 @@ void RackSlotComponent::showStripActionsMenu() {
   menu.addItem(8, "Save strip preset...");
   menu.addItem(15, "Save multi-strip preset...");
   menu.addItem(9, "Load strip preset...");
+  juce::PopupMenu processing;
+  processing.addItem(21, "Link to strip preset...");
+  if (slot.linkedProcessing.isLinked()) {
+    processing.addItem(22, "Reload shared processing");
+    processing.addItem(23, "Reset song processing overrides");
+    processing.addItem(24, "Unlink and keep current settings");
+  }
+  menu.addSubMenu("Shared strip processing", processing);
   menu.addSeparator();
   menu.addItem(10, "Rename strip...");
   menu.addItem(11, "Strip colour...");
@@ -2933,6 +2941,27 @@ void RackSlotComponent::showStripActionsMenu() {
           case 13: if (safe->onShowB3) safe->onShowB3(); break;
           case 14: if (safe->onShowEp) safe->onShowEp(); break;
           case 17: if (safe->onShowSoundFont) safe->onShowSoundFont(); break;
+          case 21: {
+            auto chooser = std::make_shared<juce::FileChooser>("Link to strip processing",
+                FanfareConstants::getAppDirectory().getChildFile("strips"), "*.orstrip");
+            chooser->launchAsync(juce::FileBrowserComponent::openMode |
+                                 juce::FileBrowserComponent::canSelectFiles,
+                [safe, chooser](const auto& result) {
+                  if (safe == nullptr || result.getResult() == juce::File{})
+                    return;
+                  if (!safe->slot.linkedProcessing.link(result.getResult(), safe->slot.getStrip()))
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                        "Shared strip processing", "Choose a single strip preset with saved processing.");
+                });
+            break;
+          }
+          case 22:
+          case 23:
+            if (!safe->slot.linkedProcessing.reload(safe->slot.getStrip(), r == 23))
+              juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                  "Shared strip processing", "The linked strip preset could not be read.");
+            break;
+          case 24: safe->slot.linkedProcessing = {}; break;
           default: break;
         }
       });

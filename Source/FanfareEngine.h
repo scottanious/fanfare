@@ -1312,6 +1312,9 @@ void saveRigToFile() {
 
   
 void loadRigFromFile();
+juce::var captureMasterEffects();
+void applyStageRoomEffects(const juce::var& room);
+void applyMasterEffects(const juce::var& data);
 juce::var getPluginVar(juce::AudioPluginInstance *plugin);
 juce::String normalizePath(const juce::String &path) const;
 juce::var songSlotToPluginVar(const Fanfare::PluginState& ps);
@@ -1726,6 +1729,7 @@ std::atomic<int> defaultMidiChannel{FanfareConstants::kDefaultMidiChannel};
 std::atomic<int> programChangeMode{PcIgnoreAll};
 // 1 = legacy behaviour
 
+  juce::var songMasterEffects; // Song-owned data while a Stage Setup is providing the live chains.
   std::atomic<int> fohOutputOffset{0};
 // Hardware channels 1+2
   std::atomic<int> iemOutputOffset{2};

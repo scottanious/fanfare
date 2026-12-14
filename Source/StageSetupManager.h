@@ -43,6 +43,7 @@ struct StageSetupProfile {
     juce::String controllerProfileName;
     std::vector<DeviceAliasBinding> bindings;
     AudioSetupSnapshot audio;
+    juce::var roomEffects; // absent uses the song's master chains; empty arrays explicitly clear them
 };
 
 // Manages named Stage Setups (MIDI device aliases for keyboards & controllers,
@@ -642,6 +643,8 @@ private:
         o->setProperty("description", p.description);
         o->setProperty("artworkKey", p.artworkKey);
         o->setProperty("controllerProfileName", p.controllerProfileName);
+        if (p.roomEffects.isObject())
+            o->setProperty("roomEffects", p.roomEffects);
 
         juce::Array<juce::var> bArr;
         for (const auto& b : p.bindings) {
@@ -686,6 +689,11 @@ private:
         p.description = v.getProperty("description", juce::String()).toString();
         p.artworkKey = v.getProperty("artworkKey", "single_board").toString();
         p.controllerProfileName = v.getProperty("controllerProfileName", juce::String()).toString();
+        auto room = v.getProperty("roomEffects", {});
+        const auto foh = room.getProperty("fohFx", {});
+        const auto iem = room.getProperty("iemFx", {});
+        if (foh.isArray() && iem.isArray())
+            p.roomEffects = std::move(room);
 
         if (auto* bArr = v.getProperty("bindings", juce::var()).getArray()) {
             for (const auto& bv : *bArr) {

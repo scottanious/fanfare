@@ -225,6 +225,8 @@ class StageSetupModalComponent : public juce::Component,
 public:
     struct Callbacks {
         std::function<AudioSetupSnapshot()> captureCurrentAudio;
+        std::function<juce::var()> captureRoomEffects;
+        std::function<void(const juce::var&)> applyRoomEffects;
         std::function<void(const StageSetupProfile&)> activateSetup;
         std::function<bool(const juce::String& deviceType, const juce::String& outputDeviceName)> isAudioDeviceAvailable;
     };
@@ -416,6 +418,22 @@ public:
         audioSummaryLbl.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::text));
         addAndMakeVisible(audioSummaryLbl);
 
+        captureRoomBtn.setButtonText("Capture FOH / IEM effects");
+        captureRoomBtn.setTooltip("Save the mixer's current master effect chains in this Stage Setup. Saves on Save Changes or Activate.");
+        captureRoomBtn.onClick = [this] {
+            if (callbacks.captureRoomEffects) {
+                editingSetup.roomEffects = callbacks.captureRoomEffects();
+                updateRoomButtons();
+            }
+        };
+        addAndMakeVisible(captureRoomBtn);
+        useSongFxBtn.setButtonText("Use song effects");
+        useSongFxBtn.onClick = [this] {
+            editingSetup.roomEffects = {};
+            updateRoomButtons();
+        };
+        addAndMakeVisible(useSongFxBtn);
+
         // Bottom actions
         helpGuideBtn.setButtonText("? HOW IT WORKS");
         Fanfare::setButtonRole(helpGuideBtn, Fanfare::ButtonRole::Standard);
@@ -519,6 +537,11 @@ public:
         layoutSetupCards();
 
         // Right detail pane
+        auto roomRow = r.removeFromBottom(28);
+        useSongFxBtn.setBounds(roomRow.removeFromRight(133).reduced(2, 0));
+        captureRoomBtn.setBounds(roomRow.removeFromRight(190).reduced(2, 0));
+        r.removeFromBottom(5);
+
         auto bottomBar = r.removeFromBottom(32);
         r.removeFromBottom(10);
         helpGuideBtn.setBounds(bottomBar.removeFromLeft(130));
@@ -609,7 +632,10 @@ private:
             ? nameEditor.getText().trim() : "Unnamed Stage Setup";
         editingSetup.description = descEditor.getText();
         auto& mgr = StageSetupManager::getInstance();
+        const auto wasActive = mgr.getActiveSetupId() == editingSetup.id;
         mgr.updateSetup(editingSetup);
+        if (!alsoActivate && wasActive && callbacks.applyRoomEffects)
+            callbacks.applyRoomEffects(editingSetup.roomEffects);
         if (alsoActivate) {
             mgr.setActiveSetupById(editingSetup.id);
             if (callbacks.activateSetup)
@@ -617,7 +643,14 @@ private:
         }
     }
 
+    void updateRoomButtons() {
+        const bool owns = editingSetup.roomEffects.isObject();
+        useSongFxBtn.setEnabled(owns);
+        captureRoomBtn.setButtonText(owns ? "Update room effects" : "Capture FOH / IEM effects");
+    }
+
     void loadEditingSetupIntoUI() {
+        updateRoomButtons();
         nameEditor.setText(editingSetup.name, false);
         descEditor.setText(editingSetup.description, false);
         int artId = 1;
@@ -963,7 +996,7 @@ private:
 
     juce::Label audioHeader, audioSummaryLbl;
     juce::ToggleButton includeAudioToggle;
-    juce::TextButton captureAudioBtn;
+    juce::TextButton captureAudioBtn, captureRoomBtn, useSongFxBtn;
 
     juce::TextButton helpGuideBtn, saveBtn, activateBtn;
     std::unique_ptr<juce::FileChooser> fileChooser;

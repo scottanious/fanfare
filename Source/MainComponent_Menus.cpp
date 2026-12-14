@@ -2455,12 +2455,19 @@ void MainComponent::applyStageSetup(const Fanfare::StageSetupProfile &setup) {
     }
   }
 
+  if (transitioner == nullptr || !transitioner->isBusy())
+    engine.applyStageRoomEffects(setup.roomEffects);
   showSongStatus(toast);
 }
 
 void MainComponent::showStageSetupsDialog() {
   Fanfare::StageSetupModalComponent::Callbacks cbs;
 
+  cbs.captureRoomEffects = [this] { return engine.captureMasterEffects(); };
+  cbs.applyRoomEffects = [this](const juce::var& room) {
+    if (transitioner == nullptr || !transitioner->isBusy())
+      engine.applyStageRoomEffects(room);
+  };
   cbs.captureCurrentAudio = [this]() -> Fanfare::AudioSetupSnapshot {
     Fanfare::AudioSetupSnapshot snap;
     snap.includeAudio = true;

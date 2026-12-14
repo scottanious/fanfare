@@ -11,6 +11,7 @@
 
 #include "Logger.h"
 #include "MidiLearnBus.h"
+#include "LinkedStripProcessing.h"
 #include "SlotPatchRemain.h"
 #include "ChannelStripProcessor.h"
 #include "SimpleArpeggiator.h"
@@ -3017,6 +3018,9 @@ private:
   juce::MidiBuffer synthMidiScratch; // note-range-filtered MIDI for the synth
 
   FanfareDSP::ChannelStripProcessor strip;
+public:
+  Fanfare::LinkedStripProcessing linkedProcessing;
+private:
 
   void updateCachedPluginMetaLocked() {
     bool any = false;

@@ -24,6 +24,7 @@
 #include "SamplerDragPayloads.h"
 #include "StageKeyboardDock.h"
 #include "StageSetupManager.h"
+#include "StageRoomEffects.h"
 #include "OutOfProcessPluginScanner.h"
 #include "PluginQuarantine.h"
 #include "RigBuilder.h"
@@ -3583,6 +3584,70 @@ void runSoundFontSlotTests(CheckFn&& check) {
               "StageSetups: unresolved aliases are flagged while raw physical names pass through");
 
         sm.fromJsonVar(savedBackup);
+    }
+
+    {
+        using Fanfare::LinkedStripProcessing;
+        auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getNonexistentChildFile("fanfare-shared-strip", "");
+        folder.createDirectory();
+        const auto preset = folder.getChildFile("Shared Piano.orstrip");
+        const auto writePreset = [&](int comp, int gate) {
+            auto value = juce::JSON::parse(R"({"strip":{"eqEnabled":true}})");
+            auto strip = value.getProperty("strip", {});
+            strip.getDynamicObject()->setProperty("compAmount", comp);
+            strip.getDynamicObject()->setProperty("gateThreshold", gate);
+            return preset.replaceWithText(juce::JSON::toString(value));
+        };
+        check(writePreset(5, -40), "Shared strip fixture writes successfully");
+        FanfareEngine first;
+        auto* piano = first.getSlot(1);
+        piano->setName("Song Piano");
+        check(piano->linkedProcessing.link(preset, piano->getStrip()),
+              "A song can link its processing to a strip preset");
+        piano->getStrip().compAmount.store(9.0f);
+        const auto song = first.exportRigToJson();
+        check(writePreset(7, -25), "A shared strip preset can be updated independently");
+        FanfareEngine second;
+        second.importRigFromJson(song);
+        auto* reopened = second.getSlot(1);
+        check(reopened->getStrip().compAmount.load() == 9.0f
+                  && reopened->getStrip().gateThreshold.load() == -25.0f
+                  && reopened->getName() == "Song Piano",
+              "A saved song applies only its overrides over the updated preset");
+        check(reopened->linkedProcessing.reload(reopened->getStrip(), true)
+                  && reopened->getStrip().compAmount.load() == 7.0f,
+              "Reset overrides restores the current shared processing");
+        if (preset.deleteFile()) {
+            FanfareEngine offline;
+            offline.importRigFromJson(song);
+            check(offline.getSlot(1)->getStrip().compAmount.load() == 9.0f
+                      && offline.getSlot(1)->getStrip().gateThreshold.load() == -40.0f,
+                  "Missing linked files use the song's last saved processing");
+        }
+        folder.deleteRecursively();
+    }
+
+    {
+        auto& stage = Fanfare::StageSetupManager::getInstance();
+        const auto previous = stage.toJsonVar();
+        const auto data = juce::JSON::parse(R"({"activeSetupId":"fx","setups":[{"id":"fx",
+            "name":"Test Room","roomEffects":{"fohFx":[],"iemFx":[]}}]})");
+        check(stage.fromJsonVar(data) && stage.getActiveSetup().roomEffects.isObject(),
+              "Stage setups restore explicitly empty room effect chains");
+        auto song = juce::JSON::parse(R"({"channels":[],"fohFx":[{"path":"old-room-effect"}]})");
+        Fanfare::prepareRoomEffects(song);
+        const auto effective = song.getProperty("fohFx", {});
+        auto original = song.getProperty("_songMasterEffects", {}).getProperty("fohFx", {});
+        check(effective.isArray() && effective.size() == 0 && original.size() == 1,
+              "Stage room effects replace the live chain while retaining the song chain");
+        FanfareEngine engine;
+        engine.applyRig(song);
+        const auto saved = juce::JSON::parse(engine.exportRigToJson());
+        check(saved.getProperty("fohFx", {}).size() == 1
+                  && !saved.hasProperty("_songMasterEffects"),
+              "Saving a song preserves its own effects and omits runtime room state");
+        stage.fromJsonVar(previous);
     }
 
     // Full HarmParams round-trip (all new fields) + Exact Legacy Africa Part 2 & C Split presets
