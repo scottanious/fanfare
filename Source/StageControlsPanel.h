@@ -58,7 +58,8 @@ public:
         header.addColumn("Command", actionColumn, 200, 90, -1, juce::TableHeaderComponent::visible);
         header.addColumn("Stage Setup mapping", setupColumn, 230, 90, -1, juce::TableHeaderComponent::visible);
         header.addColumn("This song", songColumn, 206, 90, -1, juce::TableHeaderComponent::visible);
-        header.addColumn("Assignment", assignmentColumn, 165, 90, -1, juce::TableHeaderComponent::visible);
+        header.addColumn("App-wide", appColumn, 140, 90, -1, juce::TableHeaderComponent::visible);
+        header.addColumn("Assignment", assignmentColumn, 150, 90, -1, juce::TableHeaderComponent::visible);
         addAndMakeVisible(table);
         empty.setJustificationType(juce::Justification::centred);
         empty.setInterceptsMouseClicks(false, false);
@@ -95,8 +96,9 @@ public:
         profiles.onClick = [this] { callbacks.showLegacyMixer(profiles); };
         StageSetupManager::getInstance().addChangeListener(this);
         lookAndFeelChanged();
+        filters.front().setToggleState(true, juce::dontSendNotification);
         rebuild();
-        setSize(920, 530);
+        setSize(980, 530);
     }
 
     ~StageControlsPanel() override {
@@ -139,7 +141,7 @@ public:
         area.removeFromTop(8);
         auto toolbar = area.removeFromTop(30);
         for (int i = static_cast<int>(filters.size()) - 1; i >= 0; --i)
-            filters[static_cast<size_t>(i)].setBounds(toolbar.removeFromRight(i == 1 ? 132 : 96).reduced(2, 0));
+            filters[static_cast<size_t>(i)].setBounds(toolbar.removeFromRight(i == 2 ? 132 : 98).reduced(2, 0));
         toolbar.removeFromRight(8);
         search.setBounds(toolbar);
         area.removeFromTop(8);
@@ -159,16 +161,18 @@ public:
         // Reserve room for a scrollbar so the final column is always readable.
         const int width = table.getWidth() - table.getViewport()->getScrollBarThickness() - 2;
         auto& header = table.getHeader();
-        header.setColumnWidth(actionColumn, width * 25 / 100);
-        header.setColumnWidth(setupColumn, width * 27 / 100);
-        header.setColumnWidth(songColumn, width * 26 / 100);
+        header.setColumnWidth(actionColumn, width * 27 / 100);
+        header.setColumnWidth(setupColumn, width * 22 / 100);
+        header.setColumnWidth(songColumn, width * 18 / 100);
+        header.setColumnWidth(appColumn, width * 16 / 100);
         header.setColumnWidth(assignmentColumn, width - header.getColumnWidth(actionColumn)
-                              - header.getColumnWidth(setupColumn) - header.getColumnWidth(songColumn));
+                              - header.getColumnWidth(setupColumn) - header.getColumnWidth(songColumn)
+                              - header.getColumnWidth(appColumn));
     }
 
 private:
-    enum class Filter { mapped, overrides, all };
-    enum Column { actionColumn = 1, setupColumn, songColumn, assignmentColumn };
+    enum class Filter { setup, mapped, overrides, all };
+    enum Column { actionColumn = 1, setupColumn, songColumn, appColumn, assignmentColumn };
     enum class Assignment { unmapped, inherited, overridden, disabled };
 
     struct Row {
@@ -195,7 +199,7 @@ private:
             if (external == MappingScope::instrument)
                 return isMapped() ? "Instrument mapping" : "Learn in editor";
             if (assignment == Assignment::unmapped && appMapping.isNotEmpty())
-                return "App-wide / " + appMapping;
+                return "App-wide mapping";
             if (external == MappingScope::app)
                 return "Learn in editor";
             switch (assignment) {
@@ -222,6 +226,9 @@ private:
                 if (allRows[command.targets[i]].target == chosen->second)
                     return i;
         }
+        for (size_t i = 0; i < command.targets.size(); ++i)
+            if (allRows[command.targets[i]].isMapped())
+                return i;
         return 0;
     }
 
@@ -244,11 +251,30 @@ private:
         g.drawVerticalLine(width - 1, 0.0f, static_cast<float>(height));
     }
 
+    // Keep the command visible on the first line even when a plug-in target is long.
+    class CellLabel final : public juce::Label {
+        void paint(juce::Graphics& g) override {
+            auto area = getBorderSize().subtractedFrom(getLocalBounds());
+            const auto lines = getText().upToFirstOccurrenceOf("\n", false, false);
+            g.setColour(findColour(textColourId));
+            g.setFont(getFont());
+            if (!getText().containsChar('\n')) {
+                g.drawFittedText(lines, area, juce::Justification::centredLeft, 2, 0.9f);
+                return;
+            }
+            auto first = area.removeFromTop(area.getHeight() / 2);
+            g.drawText(lines, first, juce::Justification::centredLeft, true);
+            g.setColour(ThemeManager::get(Theme::Role::textDim));
+            g.setFont(juce::FontOptions(12.0f));
+            g.drawText(getText().fromFirstOccurrenceOf("\n", false, false), area, juce::Justification::centredLeft, true);
+        }
+    };
+
     juce::Component* refreshComponentForCell(int number, int column, bool,
                                              juce::Component* existing) override {
         auto* label = static_cast<juce::Label*>(existing);
         if (label == nullptr) {
-            label = new juce::Label;
+            label = new CellLabel;
             label->setInterceptsMouseClicks(false, false);
             label->setJustificationType(juce::Justification::centredLeft);
             label->setBorderSize(juce::BorderSize<int>(2, 8, 2, 8));
@@ -271,6 +297,7 @@ private:
             case actionColumn:     return row.target.isEmpty() ? command.name : command.name + "\n" + row.target;
             case setupColumn:      return row.hasShared() ? row.setupMapping : juce::String::fromUTF8("—");
             case songColumn:       return row.songMapping.isNotEmpty() ? row.songMapping : juce::String::fromUTF8("—");
+            case appColumn:        return row.appMapping.isNotEmpty() ? row.appMapping : juce::String::fromUTF8("—");
             case assignmentColumn: return row.assignmentText();
         }
         return {};
@@ -335,8 +362,13 @@ private:
                 Row row;
                 row.action = action.action;
                 row.strip = strip;
-                row.name = action.action == StageControl::mute ? "Mixer / Mute strip"
-                           : juce::String(action.group) + " / " + action.label;
+                switch (action.action) {
+                    case StageControl::foh: row.name = "Set FOH level"; break;
+                    case StageControl::iem: row.name = "Set IEM level"; break;
+                    case StageControl::mute: row.name = "Mute strip"; break;
+                    case StageControl::click: row.name = "Start / stop click"; break;
+                    case StageControl::backingPlayPause: row.name = "Play / pause backing track"; break;
+                }
                 row.description = commandDescription(action.action);
                 if (strip > 0)
                     row.target = "Strip " + juce::String(strip) + " / " + callbacks.stripName(strip);
@@ -373,13 +405,6 @@ private:
                 allRows.push_back(std::move(row));
             }
         }
-        if (!filter) {
-            const auto mapped = std::any_of(allRows.begin(), allRows.end(), [](const auto& row) {
-                return row.isMapped();
-            });
-            filter = mapped ? Filter::mapped : Filter::all;
-            filters[static_cast<size_t>(*filter)].setToggleState(true, juce::dontSendNotification);
-        }
         applyFilter();
     }
 
@@ -392,8 +417,9 @@ private:
         const auto query = search.getText().trim();
         for (size_t i = 0; i < allRows.size(); ++i) {
             const auto& row = allRows[i];
-            if ((*filter == Filter::mapped && !row.isMapped())
-                || (*filter == Filter::overrides && !row.hasOverride()))
+            if ((filter == Filter::setup && row.external)
+                || (filter == Filter::mapped && !row.isMapped())
+                || (filter == Filter::overrides && !row.hasOverride()))
                 continue;
             if (query.isNotEmpty()
                 && !(row.name + " " + row.target + " " + row.setupMapping + " " + row.songMapping + " "
@@ -411,12 +437,14 @@ private:
         table.updateContent();
         if (previousRow >= 0)
             table.selectRow(previousRow, true);
+        else if (!commands.empty())
+            table.selectRow(0);
         else
             table.deselectAllRows();
         table.repaint();
         empty.setText(query.isNotEmpty() ? "No matching actions in this view."
-                      : *filter == Filter::overrides ? "No song overrides. Use Mapped to see shared mappings."
-                                                     : "No mappings yet. Choose All actions to learn MIDI.",
+                      : filter == Filter::overrides ? "No song overrides."
+                                                    : "No mappings yet. Choose Stage Setup to learn MIDI.",
                       juce::dontSendNotification);
         empty.setVisible(commands.empty());
         updateSelection();
@@ -427,6 +455,7 @@ private:
         targets.clear(juce::dontSendNotification);
         targets.setVisible(row && row->target.isNotEmpty());
         if (row && row->target.isNotEmpty()) {
+            targets.setTooltip(row->target);
             const auto& command = commands[static_cast<size_t>(table.getSelectedRow())];
             for (size_t i = 0; i < command.targets.size(); ++i)
                 targets.addItem(allRows[command.targets[i]].target, static_cast<int>(i + 1));
@@ -451,7 +480,7 @@ private:
             if (!row->available)
                 explanation += "\nAttach a backing track to this strip to use the command.";
         } else {
-            explanation = "Select a command. For commands that apply to a strip or parameter, choose its target below.";
+            explanation = "Choose a command to see what it does and where to learn it.";
         }
         detail.setText(explanation, juce::dontSendNotification);
     }
@@ -602,13 +631,14 @@ private:
     std::vector<Row> allRows;
     std::vector<Command> commands;
     std::map<juce::String, juce::String> selectedTargets;
-    std::optional<Filter> filter;
+    Filter filter = Filter::setup;
     juce::TextEditor search;
     juce::ComboBox targets;
     juce::TableListBox table;
     juce::Label setupContext, songContext, empty, selection, detail, status;
-    std::array<juce::TextButton, 3> filters{
-        juce::TextButton{"Mapped"}, juce::TextButton{"Song overrides"}, juce::TextButton{"All actions"}};
+    std::array<juce::TextButton, 4> filters{
+        juce::TextButton{"Stage Setup"}, juce::TextButton{"Mapped"}, juce::TextButton{"Song overrides"},
+        juce::TextButton{"All actions"}};
     juce::TextButton learn{juce::String::fromUTF8("Learn MIDI…")}, useSetup{"Use Stage Setup"}, more{juce::String::fromUTF8("More…")},
         profiles{"Fader profiles / import"};
 };
