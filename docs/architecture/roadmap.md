@@ -4,6 +4,8 @@ Fanfare can keep its live mixer and make recalls predictable by giving hardware 
 
 [Software manual](../README.md) · [Current-state review](current-state.md) · [Song specs](../specs/song/README.md) · [Control specs](../specs/control/README.md) · [Open decisions](decisions.md)
 
+The [platform assessment](platform-assessment.md) explains the engine, lifecycle and integration boundaries behind this sequence. The [development and verification guide](engineering-practice.md) defines evidence for reviewing each slice.
+
 ## Proposed ownership
 
 | Owner | Owns | Example |
@@ -37,6 +39,7 @@ This keeps two useful addressing modes. A surface can intentionally target the s
 | Priority | Slice | Migration seam and exit condition |
 | --- | --- | --- |
 | 0 | Trustworthy song commit | Propagate the engine's apply outcome through `RigTransitioner` and the normal desktop callback. Keep `Committed`, `Committed with missing dependencies`, `Cancelled` and `Failed` distinguishable. Update current file, next-song cursor, controls and On Load MIDI only after commit. Exercise a rejected engine apply in addition to a parse failure. Define Clean Slate's early teardown outcome explicitly. [S1](../specs/song/s1-song-transition.md) · [S2](../specs/song/s2-live-state-and-new-song.md) |
+| 0 | Own in-flight preload through shutdown | Reproduce quitting with a preload blocked at a known point. Make the owning session stop and drain the worker before it releases the engine, and verify late work cannot reach the rack. [Platform lifetime finding](platform-assessment.md#what-limits-development-capacity) |
 | 0 | Save and recall the two mixes | Add test and fixture coverage for independent FOH base, IEM base and IEM trim through full Song Save and Load, snapshot and strip import/export. Reuse the existing setters where their semantics match. Keep the legacy remote IEM wire behavior as a trim operation until compatible clients migrate. Then provide an unambiguous IEM base-level operation end to end. [S3](../specs/song/s3-song-save-and-schema.md) · [S4](../specs/song/s4-snapshot-recall.md) · [C5](../specs/control/c5-mixer-semantics.md) |
 | 1 | Resolve one rig control workflow | Use the KeyLab/nanoKONTROL case to add a source-qualified resolver for FOH, IEM, mute and click. Reuse the Stage action keys where they express the required semantics. Adapt legacy song mixer CCs and app click at the boundary. Produce an effective binding and reason that local Learn surfaces can show. Prove role fallback, unmatched targets, release ownership and cross-scope collision behavior before broadening the command inventory. [C1](../specs/control/c1-device-roles-and-layouts.md) · [C2](../specs/control/c2-actions-bindings-and-targets.md) · [C3](../specs/control/c3-resolve-before-dispatch.md) · [C4](../specs/control/c4-execution-boundary-and-compatibility.md) |
 | 1 | Put show navigation behind one operation | Keep ordered occurrences, cursor, playing file and preload status in the existing setlist/session area. Pass occurrence identity into async operations from the top row, sidebar and remote. Keep legacy `.orset` reading and explicit shortcut recall. Give off-list recall and startup resume one documented behavior. [P1](../specs/song/p1-setlist-and-shortcut-identity.md) · [P2](../specs/song/p2-navigation-and-readiness.md) |

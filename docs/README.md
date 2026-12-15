@@ -5,10 +5,12 @@ Use this manual to trace how Fanfare works today, see which behavior is proposed
 | Start here | What it covers |
 | --- | --- |
 | [Architecture review](architecture/current-state.md) | Observed behavior and source evidence for gig setup, song recall, setlists and practice. |
+| [Platform architecture assessment](architecture/platform-assessment.md) | Reusable design, lifecycle boundaries, real-time constraints and the parts of the platform that limit ongoing development. |
 | [Architecture roadmap](architecture/roadmap.md) | Proposed ownership boundaries and the order in which to harmonize existing paths. |
 | [Song specs](specs/song/README.md) | Song state, reload, snapshots, setlists, charts, backing tracks and click. |
 | [Control specs](specs/control/README.md) | Stage Setup, routing roles, device layouts, bindings, dispatch and the live mixer. |
 | [Open architecture decisions](architecture/decisions.md) | Behavior choices needed to finalize the draft contracts. |
+| [Development and verification](architecture/engineering-practice.md) | Review evidence, test coverage, generated assets and release checks for ongoing changes. |
 
 ## Maintain the manual
 
