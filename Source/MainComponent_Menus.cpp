@@ -2843,7 +2843,7 @@ void MainComponent::showStageSetupsDialog() {
     window.componentToCentreAround = &anchor;
     window.useNativeTitleBar = true;
     window.resizable = true;
-    window.launchAsync();
+    window.launchAsync()->setResizeLimits(790, 400, 1800, 1200);
   };
 
   Fanfare::showStageSetupsWindow(std::move(cbs));
