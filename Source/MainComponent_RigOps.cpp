@@ -758,10 +758,10 @@ void MainComponent::resetToNewSong() {
   bool anyLoaded = currentRigFile != juce::File{}
       || !Fanfare::StageSetupManager::getInstance().getSongControlOverrides().empty();
   for (int i = 0; i < engine.getNumSlots() && !anyLoaded; ++i) {
-    const auto* slot = engine.getSlot(i);
+    auto* slot = engine.getSlot(i);
     if (slot == nullptr)
       continue;
-    auto& player = engine.getSlot(i)->getMp3Player();
+    auto& player = slot->getMp3Player();
     anyLoaded = player.hasAnyTracks() || player.getBoundTrackPath().isNotEmpty()
         || slot->getFohCC() != RackSlot::kInheritMixerCc
         || slot->getIemCC() != RackSlot::kInheritMixerCc
@@ -771,6 +771,10 @@ void MainComponent::resetToNewSong() {
           slot->isChainSlotSynth(c) || slot->isChainSlotFm(c) || slot->isChainSlotB3(c) ||
           slot->isChainSlotEp(c) || slot->isChainSlotPedalboard(c) || slot->isChainSlotSoundFont(c);
   }
+  if (!Fanfare::StageSetupManager::getInstance().getActiveSetup().roomEffects.isObject())
+    for (int i = 0; i < 3 && !anyLoaded; ++i)
+      anyLoaded = !engine.getMasterPluginName(true, i).isEmpty()
+          || !engine.getMasterPluginName(false, i).isEmpty();
   for (const auto& note : engine.getNotes())
     anyLoaded = anyLoaded || note.content.isNotEmpty() || note.pdfPath.isNotEmpty();
 
