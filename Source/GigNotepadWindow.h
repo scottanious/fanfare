@@ -7,7 +7,8 @@
 
 class GigNotepadWindow : public juce::DocumentWindow {
 public:
-    GigNotepadWindow(FanfareEngine& engine, juce::Component& owner)
+    GigNotepadWindow(FanfareEngine& engine, juce::Component& owner,
+                     std::function<void(int)> openBackingPlayer)
         : DocumentWindow("Fanfare Gig Notepad & PDF Charts",
                          ThemeManager::get(Theme::Role::panel),
                          DocumentWindow::allButtons)
@@ -16,7 +17,7 @@ public:
         setResizable(true, false);
         setResizeLimits(400, 300, 8192, 8192);
 
-        setContentOwned(new GigNotepadComponent(engine), false);
+        setContentOwned(new GigNotepadComponent(engine, std::move(openBackingPlayer)), false);
 
 #if JUCE_MAC
         mixerOwner = &owner;
