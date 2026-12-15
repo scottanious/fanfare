@@ -25,6 +25,8 @@ public:
         // Optional learn filter: -1 = accept any MIDI channel, 1..16 = only that
         // channel. Stops a CC from another controller/zone binding by accident.
         int channelFilter = -1;
+        juce::String deviceFilter;
+        std::function<void(int note, int channel)> onStageNote;
 
         // Optional per-target callback (alternative to Component-owner pattern)
         std::function<void(int cc)> onBind;
@@ -68,6 +70,21 @@ public:
         isArmedFlag.store(true);
     }
 
+    bool handleStageNote(int note, int channel, const juce::String& device) {
+        if (!isArmedFlag.load())
+            return false;
+        juce::SpinLock::ScopedLockType lock(learnLock);
+        if (!isArmedFlag.load() || !currentTarget.onStageNote
+            || !currentTarget.deviceFilter.equalsIgnoreCase(device))
+            return false;
+        auto callback = std::move(currentTarget.onStageNote);
+        disarmInternal();
+        juce::MessageManager::callAsync([callback = std::move(callback), note, channel] {
+            callback(note, channel);
+        });
+        return true;
+    }
+
     void disarm() {
         juce::SpinLock::ScopedLockType lock(learnLock);
         disarmInternal();
@@ -106,7 +123,7 @@ public:
         return lastCap;
     }
 
-    bool handleMidiCC(int ccNum, int ccVal, int channel) {
+    bool handleMidiCC(int ccNum, int ccVal, int channel, const juce::String& device = {}) {
         // Lock-free, allocation-free update so LAST CC always reflects the most
         // recently moved hardware control even when learn is not armed.
         lastSeenCC.store(ccNum, std::memory_order_relaxed);
@@ -121,7 +138,8 @@ public:
         if (!isArmedFlag.load())
             return false;
 
-        if (ccVal < currentTarget.minimumValue
+        if ((currentTarget.deviceFilter.isNotEmpty() && !currentTarget.deviceFilter.equalsIgnoreCase(device))
+            || ccVal < currentTarget.minimumValue
             || (currentTarget.channelFilter > 0 && channel != currentTarget.channelFilter))
             return false;
 

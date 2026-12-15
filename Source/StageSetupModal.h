@@ -7,6 +7,7 @@
 
 #include "BoutiqueLookAndFeel.h"
 #include "ButtonRoles.h"
+#include "MidiLearnBus.h"
 #include "FanfareThumbsBinaryData.h"
 #include "StageSetupManager.h"
 #include "ThemeManager.h"
@@ -54,6 +55,15 @@ public:
             l.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::engrave));
         };
 
+        styleLbl(missingLbl, "IF DEVICE MISSING"); addAndMakeVisible(missingLbl);
+        missingCombo.addItem("Use legacy fallback", 1);
+        missingCombo.addItem("Use Main Keys", 2);
+        missingCombo.addItem("Leave unassigned", 3);
+        missingCombo.setItemEnabled(2, !binding.aliasName.equalsIgnoreCase("Main Keys"));
+        missingCombo.setSelectedId((int)binding.missing + 1, juce::dontSendNotification);
+        missingCombo.setTooltip("The legacy fallback accepts all devices only when this role has no assignment.");
+        addAndMakeVisible(missingCombo);
+
         styleLbl(chLbl, "FORCE CHANNEL"); addAndMakeVisible(chLbl);
         chCombo.addItem("Keep Original", 1);
         for (int c = 1; c <= 16; ++c)
@@ -83,6 +93,7 @@ public:
         applyBtn.setButtonText("APPLY");
         Fanfare::setButtonRole(applyBtn, Fanfare::ButtonRole::Primary);
         applyBtn.onClick = [this] {
+            binding.missing = (MissingMidiRole)(missingCombo.getSelectedId() - 1);
             binding.forceChannel = chCombo.getSelectedId() - 1;
             binding.transposeSemis = (int)transSlider.getValue();
             binding.invertSustain = invertSusToggle.getToggleState();
@@ -107,7 +118,7 @@ public:
         };
         addAndMakeVisible(applyBtn);
 
-        setSize(330, 236);
+        setSize(350, 270);
     }
 
     void paint(juce::Graphics& g) override {
@@ -118,6 +129,11 @@ public:
         auto r = getLocalBounds().reduced(12);
         titleLbl.setBounds(r.removeFromTop(20));
         hintLbl.setBounds(r.removeFromTop(18));
+        r.removeFromTop(8);
+
+        auto policy = r.removeFromTop(26);
+        missingLbl.setBounds(policy.removeFromLeft(125));
+        missingCombo.setBounds(policy);
         r.removeFromTop(8);
 
         auto r1 = r.removeFromTop(26);
@@ -143,8 +159,8 @@ public:
 private:
     DeviceAliasBinding binding;
     std::function<void(const DeviceAliasBinding&)> applyCb;
-    juce::Label titleLbl, hintLbl, chLbl, transLbl, ccLbl;
-    juce::ComboBox chCombo;
+    juce::Label titleLbl, hintLbl, chLbl, transLbl, ccLbl, missingLbl;
+    juce::ComboBox chCombo, missingCombo;
     juce::Slider transSlider;
     juce::ToggleButton invertSusToggle;
     juce::TextEditor ccEditor;
@@ -225,7 +241,10 @@ class StageSetupModalComponent : public juce::Component,
 public:
     struct Callbacks {
         std::function<AudioSetupSnapshot()> captureCurrentAudio;
+        std::function<juce::var()> captureRoomEffects;
+        std::function<void()> applyRoomEffects;
         std::function<void(const StageSetupProfile&)> activateSetup;
+        std::function<void(juce::Component&)> showMixerControls;
         std::function<bool(const juce::String& deviceType, const juce::String& outputDeviceName)> isAudioDeviceAvailable;
     };
 
@@ -357,7 +376,7 @@ public:
         midiHeader.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::iem));
         addAndMakeVisible(midiHeader);
 
-        midiHint.setText("Bind strips to a Role (e.g. @Main Keys or @Control Surface). Switch setups here and every song automatically follows your physical gear.",
+        midiHint.setText("Assign your input ports here. Use Controls to map faders, buttons and pads across songs.",
                          juce::dontSendNotification);
         midiHint.setFont(juce::FontOptions(11.0f));
         midiHint.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::textDim));
@@ -393,6 +412,10 @@ public:
         };
         addAndMakeVisible(includeAudioToggle);
 
+        clickOnMainToggle.setButtonText("Allow Click on the main output when IEM is unavailable (headphone practice)");
+        clickOnMainToggle.onClick = [this] { editingSetup.audio.clickOnMain = clickOnMainToggle.getToggleState(); };
+        addAndMakeVisible(clickOnMainToggle);
+
 #if JUCE_MAC
         captureAudioBtn.setButtonText("CAPTURE CURRENT COREAUDIO");
         captureAudioBtn.setTooltip("Saves your currently active CoreAudio output/input devices (including Aggregate Devices), sample rate, buffer size, and FOH/IEM output channels into this setup.");
@@ -403,7 +426,9 @@ public:
         Fanfare::setButtonRole(captureAudioBtn, Fanfare::ButtonRole::Standard);
         captureAudioBtn.onClick = [this] {
             if (callbacks.captureCurrentAudio) {
+                const bool clickOnMain = editingSetup.audio.clickOnMain;
                 editingSetup.audio = callbacks.captureCurrentAudio();
+                editingSetup.audio.clickOnMain = clickOnMain;
                 editingSetup.audio.includeAudio = true;
                 includeAudioToggle.setToggleState(true, juce::dontSendNotification);
                 audioAvailCache.clear();
@@ -416,11 +441,38 @@ public:
         audioSummaryLbl.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::text));
         addAndMakeVisible(audioSummaryLbl);
 
+        captureRoomBtn.setButtonText("Capture FOH / IEM effects");
+        captureRoomBtn.setTooltip("Save the mixer's current master effect chains in this Stage Setup. Saves on Save Changes or Activate.");
+        captureRoomBtn.onClick = [this] {
+            if (callbacks.captureRoomEffects) {
+                editingSetup.roomEffects = callbacks.captureRoomEffects();
+                updateRoomButtons();
+            }
+        };
+        addAndMakeVisible(captureRoomBtn);
+        useSongFxBtn.setButtonText("Use song effects");
+        useSongFxBtn.onClick = [this] {
+            editingSetup.roomEffects = juce::var();
+            updateRoomButtons();
+        };
+        addAndMakeVisible(useSongFxBtn);
+
         // Bottom actions
         helpGuideBtn.setButtonText("? HOW IT WORKS");
         Fanfare::setButtonRole(helpGuideBtn, Fanfare::ButtonRole::Standard);
         helpGuideBtn.onClick = [this] { showHowItWorksDialog(); };
         addAndMakeVisible(helpGuideBtn);
+
+        mixerControlsBtn.setButtonText("Controls...");
+        mixerControlsBtn.setTooltip("Find and learn shared mappings and per-song exceptions.");
+        mixerControlsBtn.onClick = [this] {
+            auto& learn = MidiLearnBus::getInstance();
+            if (learn.isArmedForOwner(&mixerControlsBtn))
+                learn.disarmIfOwner(&mixerControlsBtn);
+            else if (editingSetup.id == StageSetupManager::getInstance().getActiveSetupId() && callbacks.showMixerControls)
+                callbacks.showMixerControls(mixerControlsBtn);
+        };
+        addAndMakeVisible(mixerControlsBtn);
 
         saveBtn.setButtonText("SAVE CHANGES");
         Fanfare::setButtonRole(saveBtn, Fanfare::ButtonRole::Standard);
@@ -434,6 +486,7 @@ public:
         Fanfare::setButtonRole(activateBtn, Fanfare::ButtonRole::Primary);
         activateBtn.onClick = [this] {
             commitEditsToManager(true);
+            mixerControlsBtn.setEnabled(true);
             rebuildSetupList();
         };
         addAndMakeVisible(activateBtn);
@@ -445,6 +498,7 @@ public:
     }
 
     ~StageSetupModalComponent() override {
+        MidiLearnBus::getInstance().disarmIfOwner(&mixerControlsBtn);
         stopTimer();
         auto& mgr = StageSetupManager::getInstance();
         mgr.setLiveMonitorActive(false);
@@ -519,9 +573,15 @@ public:
         layoutSetupCards();
 
         // Right detail pane
+        auto roomRow = r.removeFromBottom(28);
+        useSongFxBtn.setBounds(roomRow.removeFromRight(133).reduced(2, 0));
+        captureRoomBtn.setBounds(roomRow.removeFromRight(190).reduced(2, 0));
+        r.removeFromBottom(5);
+
         auto bottomBar = r.removeFromBottom(32);
         r.removeFromBottom(10);
         helpGuideBtn.setBounds(bottomBar.removeFromLeft(130));
+        mixerControlsBtn.setBounds(bottomBar.removeFromLeft(142).reduced(3, 0));
         activateBtn.setBounds(bottomBar.removeFromRight(180));
         bottomBar.removeFromRight(8);
         saveBtn.setBounds(bottomBar.removeFromRight(120));
@@ -545,13 +605,14 @@ public:
         r.removeFromTop(10);
 
         // Audio / ASIO card at bottom of right pane
-        audioCardRect = r.removeFromBottom(96);
+        audioCardRect = r.removeFromBottom(120);
         auto audioInner = audioCardRect.reduced(10, 8);
         auto audioTop = audioInner.removeFromTop(24);
         audioHeader.setBounds(audioTop.removeFromLeft(audioTop.getWidth() - 210));
         captureAudioBtn.setBounds(audioTop);
         audioInner.removeFromTop(4);
         includeAudioToggle.setBounds(audioInner.removeFromTop(22));
+        clickOnMainToggle.setBounds(audioInner.removeFromTop(22));
         audioInner.removeFromTop(4);
         audioSummaryLbl.setBounds(audioInner);
         r.removeFromBottom(10);
@@ -572,14 +633,23 @@ private:
         for (const auto& s : StageSetupManager::getInstance().getAllSetups()) {
             if (s.id == editingSetup.id) {
                 editingSetup.bindings = s.bindings;
+                editingSetup.controls = s.controls;
                 break;
             }
         }
+        mixerControlsBtn.setEnabled(editingSetup.id == StageSetupManager::getInstance().getActiveSetupId());
         rebuildAliasRows();
         rebuildSetupList();
     }
 
     void timerCallback() override {
+        const bool learningMixer = MidiLearnBus::getInstance().isArmedForOwner(&mixerControlsBtn);
+        mixerControlsBtn.setButtonText(learningMixer ? "Cancel Learn" : "Controls...");
+        if (learningMixer) {
+            monitorLbl.setText("Move a fader or button on the input port you selected.",
+                               juce::dontSendNotification);
+            return;
+        }
         const auto snap = StageSetupManager::getInstance().getLastLiveMidi();
         if (snap.timestampMs != lastSeenMidiTs && snap.summary.isNotEmpty()) {
             lastSeenMidiTs = snap.timestampMs;
@@ -609,7 +679,15 @@ private:
             ? nameEditor.getText().trim() : "Unnamed Stage Setup";
         editingSetup.description = descEditor.getText();
         auto& mgr = StageSetupManager::getInstance();
+        const auto active = mgr.getActiveSetup();
+        const bool roomChanged = active.id == editingSetup.id
+            && juce::JSON::toString(active.roomEffects, true) != juce::JSON::toString(editingSetup.roomEffects, true);
+        for (const auto& current : mgr.getAllSetups())
+            if (current.id == editingSetup.id)
+                editingSetup.controls = current.controls;
         mgr.updateSetup(editingSetup);
+        if (!alsoActivate && roomChanged && callbacks.applyRoomEffects)
+            callbacks.applyRoomEffects();
         if (alsoActivate) {
             mgr.setActiveSetupById(editingSetup.id);
             if (callbacks.activateSetup)
@@ -617,7 +695,16 @@ private:
         }
     }
 
+    void updateRoomButtons() {
+        const bool owns = editingSetup.roomEffects.isObject();
+        useSongFxBtn.setEnabled(owns);
+        captureRoomBtn.setButtonText(owns ? "Update room effects" : "Capture FOH / IEM effects");
+    }
+
     void loadEditingSetupIntoUI() {
+        clickOnMainToggle.setToggleState(editingSetup.audio.clickOnMain, juce::dontSendNotification);
+        updateRoomButtons();
+        mixerControlsBtn.setEnabled(editingSetup.id == StageSetupManager::getInstance().getActiveSetupId());
         nameEditor.setText(editingSetup.name, false);
         descEditor.setText(editingSetup.description, false);
         int artId = 1;
@@ -834,12 +921,23 @@ private:
             Fanfare::setButtonRole(row->tweakBtn, hasCond ? Fanfare::ButtonRole::Primary
                                                           : Fanfare::ButtonRole::Standard);
             row->tweakBtn.onClick = [this, i, btn = &row->tweakBtn] {
+                const auto setupId = editingSetup.id;
+                juce::Component::SafePointer<StageSetupModalComponent> safe(this);
                 auto content = std::make_unique<DeviceConditioningPopover>(
                     editingSetup.bindings[i],
-                    [this, i](const DeviceAliasBinding& updated) {
-                        if (i < editingSetup.bindings.size()) {
-                            editingSetup.bindings[i] = updated;
-                            rebuildAliasRows();
+                    [safe, setupId](const DeviceAliasBinding& updated) {
+                        if (safe == nullptr || safe->editingSetup.id != setupId)
+                            return;
+                        for (auto& binding : safe->editingSetup.bindings) {
+                            if (!binding.aliasName.equalsIgnoreCase(updated.aliasName))
+                                continue;
+                            binding.missing = updated.missing;
+                            binding.forceChannel = updated.forceChannel;
+                            binding.transposeSemis = updated.transposeSemis;
+                            binding.invertSustain = updated.invertSustain;
+                            binding.ccRemaps = updated.ccRemaps;
+                            safe->scheduleRebuildAliasRows();
+                            break;
                         }
                     });
                 juce::CallOutBox::launchAsynchronously(
@@ -962,10 +1060,10 @@ private:
     juce::OwnedArray<AliasRowComp> aliasRows;
 
     juce::Label audioHeader, audioSummaryLbl;
-    juce::ToggleButton includeAudioToggle;
-    juce::TextButton captureAudioBtn;
+    juce::ToggleButton includeAudioToggle, clickOnMainToggle;
+    juce::TextButton captureAudioBtn, captureRoomBtn, useSongFxBtn;
 
-    juce::TextButton helpGuideBtn, saveBtn, activateBtn;
+    juce::TextButton helpGuideBtn, mixerControlsBtn, saveBtn, activateBtn;
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::map<juce::String, bool> audioAvailCache;
 };

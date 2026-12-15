@@ -51,6 +51,8 @@ public:
   std::function<void()> onLoadStrip;
   std::function<void()> onClearStrip;
   std::function<void(const juce::File&)> onLoadStripFile;
+  std::function<bool(const juce::File&, bool newLink, bool resetOverrides)> onApplyLinkedProcessing;
+  std::function<bool(const juce::File&)> onUpdateLinkedPreset;
   std::function<void(const juce::File&)> onLoadPresetFile;
   std::function<juce::String(int)> getSlotName;
   std::function<void()> onRename;

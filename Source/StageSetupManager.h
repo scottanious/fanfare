@@ -2,6 +2,8 @@
 
 #include <JuceHeader.h>
 #include <atomic>
+#include <algorithm>
+#include <optional>
 #include <vector>
 
 #include "FanfareConstants.h"
@@ -13,6 +15,8 @@ struct MidiCcRemap {
     int dstCC = -1;
 };
 
+enum class MissingMidiRole { legacyAllInputs, mainKeys, unassigned };
+
 struct DeviceAliasBinding {
     juce::String aliasName;
     juce::String physicalDeviceName; // empty = unassigned
@@ -20,6 +24,7 @@ struct DeviceAliasBinding {
     int transposeSemis = 0;          // -24..+24
     bool invertSustain = false;
     std::vector<MidiCcRemap> ccRemaps;
+    MissingMidiRole missing = MissingMidiRole::legacyAllInputs;
 };
 
 struct AudioSetupSnapshot {
@@ -33,6 +38,48 @@ struct AudioSetupSnapshot {
     juce::String outputChannelsBitString;
     int fohOutputOffset = 0;
     int iemOutputOffset = 2;
+    bool clickOnMain = true;
+};
+
+enum class StageControl { foh, iem, mute, click, backingPlayPause };
+enum class StageGesture { cc, note };
+
+struct StageAction {
+    StageControl action;
+    const char* id;
+    const char* label;
+    const char* group;
+    bool needsStrip;
+    bool continuous;
+    bool allowsFollow;
+};
+
+inline constexpr StageAction stageActions[] {
+    {StageControl::foh, "mixer.foh", "FOH level", "Mixer", true, true, false},
+    {StageControl::iem, "mixer.iem", "IEM level", "Mixer", true, true, false},
+    {StageControl::mute, "mixer.mute", "Mute", "Mixer", true, false, false},
+    {StageControl::click, "click.toggle", "Start / stop", "Click", false, false, true},
+    {StageControl::backingPlayPause, "backing.playPause", "Play / pause", "Backing Track", true, false, false},
+};
+
+inline constexpr const StageAction& stageAction(StageControl action) {
+    return stageActions[static_cast<size_t>(action)];
+}
+enum class StageControlEdge { none, press, release };
+
+struct StageControlBinding {
+    StageControl action = StageControl::foh;
+    int strip = -1;
+    juce::String role;
+    int cc = -1;
+    int channel = 0;
+    bool follow = false;
+    StageGesture gesture = StageGesture::cc;
+    bool disabled = false;
+
+    bool targets(const StageControlBinding& other) const {
+        return action == other.action && strip == other.strip;
+    }
 };
 
 struct StageSetupProfile {
@@ -42,7 +89,9 @@ struct StageSetupProfile {
     juce::String artworkKey = "single_board"; // single_board | dual_rig | rack_interface | home_studio
     juce::String controllerProfileName;
     std::vector<DeviceAliasBinding> bindings;
+    std::vector<StageControlBinding> controls;
     AudioSetupSnapshot audio;
+    juce::var roomEffects; // absent uses the song's master chains; empty arrays explicitly clear them
 };
 
 // Manages named Stage Setups (MIDI device aliases for keyboards & controllers,
@@ -162,6 +211,147 @@ public:
         return isAliasTokenOrKnown(nameOrAlias) && resolveDeviceName(nameOrAlias).isEmpty();
     }
 
+    std::optional<StageControlBinding> getControl(StageControl action, int strip) const {
+        const juce::SpinLock::ScopedLockType sl(lock);
+        for (const auto& setup : setups)
+            if (setup.id == activeSetupId)
+                for (const auto& binding : setup.controls)
+                    if (binding.action == action && binding.strip == strip)
+                        return binding;
+        return std::nullopt;
+    }
+
+    std::vector<StageControlBinding> getSongControlOverrides() const {
+        const juce::SpinLock::ScopedLockType sl(lock);
+        return songControls;
+    }
+
+    std::uint64_t getSongControlGeneration() const noexcept { return songControlGeneration.load(); }
+
+    void consumeLearnedNote(const juce::String& device, int channel, int note) {
+        const juce::SpinLock::ScopedLockType sl(controlLock);
+        if (std::none_of(heldNotes.begin(), heldNotes.end(), [&](const auto& held) {
+            return held.channel == channel && held.note == note && held.device.equalsIgnoreCase(device);
+        }))
+            heldNotes.push_back({device, channel, note});
+    }
+
+    bool suppressLegacyBackingPlayPause(int strip) const {
+        const juce::SpinLock::ScopedLockType sl(lock);
+        return std::any_of(songControls.begin(), songControls.end(), [&](const auto& binding) {
+            return binding.action == StageControl::backingPlayPause && binding.strip == strip;
+        });
+    }
+
+    juce::var exportSongControls() const { return controlsToVar(getSongControlOverrides()); }
+
+    void loadSongControls(const juce::var& value) {
+        {
+            const juce::SpinLock::ScopedLockType sl(lock);
+            songControls = controlsFromVar(value, true);
+            ++songControlGeneration;
+            rebuildControlCacheLocked();
+        }
+        sendChangeMessage();
+    }
+
+    // A negative number without the disabled flag removes the song exception.
+    bool setSongControl(const juce::String& setupId, const StageControlBinding& binding) {
+        return changeControl(setupId, binding, true);
+    }
+
+    bool setControl(const juce::String& setupId, const StageControlBinding& binding) {
+        return changeControl(setupId, binding, false);
+    }
+
+    template <typename Apply>
+    bool dispatchControl(const juce::String& source, int channel, int cc, int value, Apply&& apply) {
+        if (!hasStageControls.load(std::memory_order_acquire) || source.isEmpty())
+            return false;
+        const juce::SpinLock::ScopedLockType sl(controlLock);
+        for (auto& entry : controlCache) {
+            const auto& binding = entry.binding;
+            if (!matches(entry, source, channel, cc, StageGesture::cc))
+                continue;
+            auto edge = StageControlEdge::none;
+            if (!stageAction(binding.action).continuous) {
+                if (!entry.pressed && value >= 64) {
+                    entry.pressed = true;
+                    edge = StageControlEdge::press;
+                } else if (entry.pressed && value <= 48) {
+                    entry.pressed = false;
+                    edge = StageControlEdge::release;
+                }
+            }
+            return apply(binding, value, edge);
+        }
+        return false;
+    }
+
+    template <typename Apply>
+    bool dispatchNote(const juce::String& source, int channel, int note, bool on, Apply&& apply) {
+        if (source.isEmpty())
+            return false;
+        const juce::SpinLock::ScopedLockType sl(controlLock);
+        const auto held = std::find_if(heldNotes.begin(), heldNotes.end(), [&](const auto& key) {
+            return key.channel == channel && key.note == note && key.device.equalsIgnoreCase(source);
+        });
+        if (held != heldNotes.end()) {
+            if (!on)
+                heldNotes.erase(held);
+            return true;
+        }
+        if (!on)
+            return false;
+        for (const auto& entry : controlCache)
+            if (matches(entry, source, channel, note, StageGesture::note)
+                && apply(entry.binding, 127, StageControlEdge::press)) {
+                heldNotes.push_back({source, channel, note});
+                return true;
+            }
+        return false;
+    }
+
+    bool hasClickControl() const noexcept { return stageClickConfigured.load(std::memory_order_acquire); }
+
+    struct InputRoute {
+        juce::String device;
+        bool legacyAllInputs = false;
+    };
+
+    InputRoute resolveInputRoute(const juce::String& nameOrAlias,
+                                 const juce::StringArray& enabledDevices) const {
+        const juce::SpinLock::ScopedLockType sl(lock);
+        const auto role = stripAliasPrefix(nameOrAlias);
+        if (!nameOrAlias.startsWith(kAliasPrefix) && !globalAliases.contains(role, true))
+            return {nameOrAlias, false};
+        for (const auto& setup : setups) {
+            if (setup.id != activeSetupId)
+                continue;
+
+            const DeviceAliasBinding* main = nullptr;
+            const DeviceAliasBinding* target = nullptr;
+            for (const auto& binding : setup.bindings) {
+                if (binding.aliasName.equalsIgnoreCase(role))
+                    target = &binding;
+                if (binding.aliasName.equalsIgnoreCase("Main Keys"))
+                    main = &binding;
+            }
+            if (target == nullptr)
+                return {{}, true};
+            if (target->physicalDeviceName.isNotEmpty()
+                && enabledDevices.contains(target->physicalDeviceName, true))
+                return {target->physicalDeviceName, false};
+            if (target->missing == MissingMidiRole::mainKeys && main != nullptr
+                && main->physicalDeviceName.isNotEmpty()
+                && enabledDevices.contains(main->physicalDeviceName, true))
+                return {main->physicalDeviceName, false};
+            return {{}, target->missing == MissingMidiRole::legacyAllInputs
+                         && target->physicalDeviceName.isEmpty()};
+        }
+        return {{}, true};
+    }
+
     void setLiveMonitorActive(bool active) {
         liveMonitorActive.store(active, std::memory_order_release);
     }
@@ -183,6 +373,7 @@ public:
 
     juce::String createSetup(const juce::String& name, const juce::String& duplicateFromId = {}) {
         StageSetupProfile p;
+        p.audio.clickOnMain = false;
         p.id = juce::Uuid().toString();
         p.name = name.trim().isNotEmpty() ? name.trim() : "New Stage Setup";
 
@@ -593,7 +784,146 @@ private:
         std::array<MidiCcRemap, kMaxCachedCcRemaps> ccRemaps{};
     };
 
+    static juce::String physicalDeviceForRole(const StageSetupProfile& setup, const juce::String& role) {
+        for (const auto& source : setup.bindings)
+            if (source.aliasName.equalsIgnoreCase(role))
+                return source.physicalDeviceName;
+        return {};
+    }
+
+    static bool validTarget(StageControl action, int strip) {
+        const auto index = static_cast<int>(action);
+        if (!juce::isPositiveAndBelow(index, static_cast<int>(std::size(stageActions))))
+            return false;
+        if (!stageAction(action).needsStrip)
+            return strip == -1;
+        const int first = action == StageControl::backingPlayPause ? 1 : 0;
+        return strip >= first && strip < FanfareConstants::kNumSlots;
+    }
+
+    static bool overlaps(const StageSetupProfile& setup, const StageControlBinding& a,
+                         const StageControlBinding& b) {
+        const auto source = physicalDeviceForRole(setup, a.role);
+        return !a.disabled && !b.disabled && a.cc == b.cc && a.gesture == b.gesture
+            && (a.channel == 0 || b.channel == 0 || a.channel == b.channel)
+            && source.isNotEmpty() && source.equalsIgnoreCase(physicalDeviceForRole(setup, b.role));
+    }
+
+    bool changeControl(const juce::String& setupId, const StageControlBinding& binding, bool song) {
+        {
+            const juce::SpinLock::ScopedLockType sl(lock);
+            const auto setup = std::find_if(setups.begin(), setups.end(),
+                [&](const auto& item) { return item.id == setupId; });
+            if (setup == setups.end() || setupId != activeSetupId
+                || !validTarget(binding.action, binding.strip) || (binding.disabled && !song))
+                return false;
+            auto& bindings = song ? songControls : setup->controls;
+            if (binding.cc >= 0 && !binding.disabled) {
+                const auto& action = stageAction(binding.action);
+                if (binding.cc > 127 || binding.channel < 0 || binding.channel > 16
+                    || (binding.gesture == StageGesture::note && (action.continuous || binding.follow))
+                    || (binding.follow && !action.allowsFollow)
+                    || physicalDeviceForRole(*setup, binding.role).isEmpty())
+                    return false;
+                for (const auto& existing : bindings)
+                    if (!existing.targets(binding) && overlaps(*setup, existing, binding))
+                        return false;
+            }
+            bindings.erase(std::remove_if(bindings.begin(), bindings.end(),
+                [&](const auto& existing) { return existing.targets(binding); }), bindings.end());
+            if (binding.cc >= 0 || binding.disabled)
+                bindings.push_back(binding);
+            rebuildControlCacheLocked();
+        }
+        if (!song)
+            save();
+        sendChangeMessage();
+        return true;
+    }
+
+    static juce::var controlsToVar(const std::vector<StageControlBinding>& bindings) {
+        juce::Array<juce::var> controls;
+        for (const auto& binding : bindings) {
+            auto* control = new juce::DynamicObject();
+            control->setProperty("action", static_cast<int>(binding.action));
+            control->setProperty("target", stageAction(binding.action).id);
+            control->setProperty("strip", binding.strip);
+            control->setProperty("role", binding.role);
+            control->setProperty("cc", binding.cc);
+            control->setProperty("channel", binding.channel);
+            if (binding.follow)
+                control->setProperty("follow", true);
+            if (binding.gesture == StageGesture::note)
+                control->setProperty("gesture", "note");
+            if (binding.disabled)
+                control->setProperty("disabled", true);
+            controls.add(juce::var(control));
+        }
+        return controls;
+    }
+
+    static std::vector<StageControlBinding> controlsFromVar(const juce::var& value, bool song) {
+        std::vector<StageControlBinding> controls;
+        if (const auto* array = value.getArray()) {
+            for (const auto& row : *array) {
+                const auto id = row.getProperty("target", "").toString();
+                int action = row.getProperty("action", -1);
+                if (id.isNotEmpty()) {
+                    const auto* info = std::find_if(std::begin(stageActions), std::end(stageActions),
+                        [&](const auto& item) { return id == item.id; });
+                    if (info == std::end(stageActions))
+                        continue;
+                    action = static_cast<int>(info->action);
+                }
+                StageControlBinding binding{static_cast<StageControl>(action),
+                    static_cast<int>(row.getProperty("strip", -1)), row.getProperty("role", "").toString(),
+                    static_cast<int>(row.getProperty("cc", -1)), static_cast<int>(row.getProperty("channel", 0)),
+                    static_cast<bool>(row.getProperty("follow", false)),
+                    row.getProperty("gesture", "").toString() == "note" ? StageGesture::note : StageGesture::cc,
+                    song && static_cast<bool>(row.getProperty("disabled", false))};
+                if (!validTarget(binding.action, binding.strip))
+                    continue;
+                const auto& info = stageAction(binding.action);
+                if (binding.disabled || (juce::isPositiveAndBelow(binding.cc, 128)
+                    && binding.channel >= 0 && binding.channel <= 16 && binding.role.isNotEmpty()
+                    && (!binding.follow || (info.allowsFollow && binding.gesture == StageGesture::cc))
+                    && (binding.gesture == StageGesture::cc || !info.continuous)))
+                    controls.push_back(std::move(binding));
+            }
+        }
+        return controls;
+    }
+
+    void rebuildControlCacheLocked() {
+        const juce::SpinLock::ScopedLockType csl(controlLock);
+        controlCache.clear();
+        bool foundClick = false;
+        for (const auto& setup : setups) {
+            if (setup.id != activeSetupId)
+                continue;
+            const auto add = [&](const StageControlBinding& binding) {
+                foundClick |= binding.action == StageControl::click;
+                auto source = physicalDeviceForRole(setup, binding.role);
+                if (!binding.disabled && source.isNotEmpty())
+                    controlCache.push_back({binding, std::move(source), false});
+            };
+            for (const auto& binding : songControls)
+                add(binding);
+            for (const auto& binding : setup.controls) {
+                const auto shadow = std::any_of(songControls.begin(), songControls.end(), [&](const auto& song) {
+                    return song.targets(binding);
+                });
+                if (!shadow)
+                    add(binding);
+            }
+            break;
+        }
+        hasStageControls.store(!controlCache.empty(), std::memory_order_release);
+        stageClickConfigured.store(foundClick, std::memory_order_release);
+    }
+
     void rebuildConditioningCacheLocked() {
+        rebuildControlCacheLocked();
         const juce::SpinLock::ScopedLockType csl(condCacheLock);
         condCacheCount = 0;
         for (const auto& s : setups) {
@@ -642,6 +972,8 @@ private:
         o->setProperty("description", p.description);
         o->setProperty("artworkKey", p.artworkKey);
         o->setProperty("controllerProfileName", p.controllerProfileName);
+        if (p.roomEffects.isObject())
+            o->setProperty("roomEffects", p.roomEffects);
 
         juce::Array<juce::var> bArr;
         for (const auto& b : p.bindings) {
@@ -651,6 +983,7 @@ private:
             bo->setProperty("forceChannel", b.forceChannel);
             bo->setProperty("transposeSemis", b.transposeSemis);
             bo->setProperty("invertSustain", b.invertSustain);
+            bo->setProperty("missingRole", (int)b.missing);
             juce::Array<juce::var> rmArr;
             for (const auto& rm : b.ccRemaps) {
                 auto* rmo = new juce::DynamicObject();
@@ -663,6 +996,8 @@ private:
         }
         o->setProperty("bindings", bArr);
 
+        o->setProperty("controls", controlsToVar(p.controls));
+
         auto* ao = new juce::DynamicObject();
         ao->setProperty("includeAudio", p.audio.includeAudio);
         ao->setProperty("deviceTypeName", p.audio.deviceTypeName);
@@ -674,6 +1009,7 @@ private:
         ao->setProperty("outputChannelsBitString", p.audio.outputChannelsBitString);
         ao->setProperty("fohOutputOffset", p.audio.fohOutputOffset);
         ao->setProperty("iemOutputOffset", p.audio.iemOutputOffset);
+        ao->setProperty("clickOnMain", p.audio.clickOnMain);
         o->setProperty("audio", juce::var(ao));
 
         return juce::var(o);
@@ -686,6 +1022,11 @@ private:
         p.description = v.getProperty("description", juce::String()).toString();
         p.artworkKey = v.getProperty("artworkKey", "single_board").toString();
         p.controllerProfileName = v.getProperty("controllerProfileName", juce::String()).toString();
+        auto room = v.getProperty("roomEffects", {});
+        const auto foh = room.getProperty("fohFx", {});
+        const auto iem = room.getProperty("iemFx", {});
+        if (foh.isArray() && iem.isArray())
+            p.roomEffects = std::move(room);
 
         if (auto* bArr = v.getProperty("bindings", juce::var()).getArray()) {
             for (const auto& bv : *bArr) {
@@ -696,6 +1037,10 @@ private:
                 b.forceChannel = (int)bv.getProperty("forceChannel", 0);
                 b.transposeSemis = (int)bv.getProperty("transposeSemis", 0);
                 b.invertSustain = (bool)bv.getProperty("invertSustain", false);
+                const int missing = bv.getProperty("missingRole", 0);
+                if (missing >= (int)MissingMidiRole::legacyAllInputs
+                    && missing <= (int)MissingMidiRole::unassigned)
+                    b.missing = (MissingMidiRole)missing;
                 if (auto* rmArr = bv.getProperty("ccRemaps", juce::var()).getArray()) {
                     for (const auto& rmv : *rmArr) {
                         if (!rmv.isObject()) continue;
@@ -711,6 +1056,8 @@ private:
             }
         }
 
+        p.controls = controlsFromVar(v.getProperty("controls", {}), false);
+
         if (auto av = v.getProperty("audio", juce::var()); av.isObject()) {
             p.audio.includeAudio = (bool)av.getProperty("includeAudio", false);
             p.audio.deviceTypeName = av.getProperty("deviceTypeName", juce::String()).toString();
@@ -722,6 +1069,7 @@ private:
             p.audio.outputChannelsBitString = av.getProperty("outputChannelsBitString", juce::String()).toString();
             p.audio.fohOutputOffset = (int)av.getProperty("fohOutputOffset", 0);
             p.audio.iemOutputOffset = (int)av.getProperty("iemOutputOffset", 2);
+            p.audio.clickOnMain = (bool)av.getProperty("clickOnMain", true);
         }
 
         return p;
@@ -739,6 +1087,28 @@ private:
     mutable juce::SpinLock monitorLock;
     LiveMidiSnapshot lastLiveMidi;
     std::atomic<bool> liveMonitorActive{false};
+
+    struct CachedStageControl {
+        StageControlBinding binding;
+        juce::String device;
+        bool pressed = false;
+    };
+    static bool matches(const CachedStageControl& entry, const juce::String& source,
+                        int channel, int number, StageGesture gesture) {
+        const auto& binding = entry.binding;
+        return binding.gesture == gesture && binding.cc == number
+            && (binding.channel == 0 || binding.channel == channel)
+            && entry.device.equalsIgnoreCase(source);
+    }
+
+    struct HeldStageNote { juce::String device; int channel; int note; };
+    std::vector<HeldStageNote> heldNotes;
+    std::vector<StageControlBinding> songControls;
+    std::atomic<std::uint64_t> songControlGeneration{0};
+    juce::SpinLock controlLock;
+    std::vector<CachedStageControl> controlCache;
+    std::atomic<bool> hasStageControls{false};
+    std::atomic<bool> stageClickConfigured{false};
 
     mutable juce::SpinLock condCacheLock;
     std::array<CachedConditioningEntry, kMaxCachedCondEntries> condCache{};

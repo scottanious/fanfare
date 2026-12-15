@@ -159,7 +159,13 @@ public:
   void showPrePerformanceChecklist(bool fromLiveMode = false);
   void showBackupKeyboardDialog();
   void showStageSetupsDialog();
+  void reviewLegacyStageMixerControls();
+  void showStageMixerControls(juce::Component& anchor);
   void applyStageSetup(const Fanfare::StageSetupProfile &setup);
+  void refreshStageOutputRouting();
+  void changeOutputPair(bool forFoh, int channel);
+  void refreshStageRoomEffects();
+  bool roomEffectsRefreshPending = false;
   void showConfigOverlay();
   void setActiveMidiNoteLearner(juce::Component* learner) {
     activeMidiNoteLearner = learner;
@@ -540,6 +546,7 @@ private:
 
   juce::Label setupNameLabel{"setupNameLabel", "No song loaded"};
   juce::File currentRigFile;
+  std::set<std::pair<juce::String, juce::String>> reviewedStageMixerSongs;
   bool confirmOverwriteOnSave = true;
   juce::ToggleButton freshBuildToggle{"CLEAN SLATE"};
   juce::ToggleButton autoCollapseToggle{"STAGE COMPACT"};
@@ -683,6 +690,62 @@ private:
     preloadStatusLabel.setText(text, juce::dontSendNotification);
   }
 
+  bool applyStageMidiAction(const Fanfare::StageControlBinding& binding, int value,
+                            Fanfare::StageControlEdge edge) {
+    using Fanfare::StageControl;
+    using Fanfare::StageControlEdge;
+    const bool pressed = edge == StageControlEdge::press;
+    if (binding.action == StageControl::click) {
+      if (pressed || (binding.follow && edge == StageControlEdge::release)) {
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::MessageManager::callAsync([safe, pressed, follow = binding.follow] {
+          if (safe == nullptr)
+            return;
+          if (follow)
+            safe->setIemClickTrackEnabled(pressed);
+          else
+            safe->toggleIemClickTrack();
+        });
+      }
+      return true;
+    }
+    if (!juce::isPositiveAndBelow(binding.strip, engine.getActiveSlotLimit()))
+      return false;
+    auto& slot = *engine.getSlot(binding.strip);
+    if (binding.action == StageControl::backingPlayPause) {
+      auto& player = slot.getMp3Player();
+      if (!player.hasBackingTrackForMidi())
+        return false;
+      if (pressed) {
+        juce::Component::SafePointer<MainComponent> safe(this);
+        const auto generation = Fanfare::StageSetupManager::getInstance().getSongControlGeneration();
+        juce::MessageManager::callAsync([safe, strip = binding.strip, generation] {
+          if (safe == nullptr || strip >= safe->engine.getActiveSlotLimit()
+              || Fanfare::StageSetupManager::getInstance().getSongControlGeneration() != generation)
+            return;
+          auto& current = safe->engine.getSlot(strip)->getMp3Player();
+          if (current.hasBackingTrackForMidi() && !current.isBackingTrackFadePending())
+            current.togglePlayPause();
+        });
+      }
+      return true;
+    }
+    if (binding.action == StageControl::foh && slot.getFohCC() == RackSlot::kInheritMixerCc) {
+      slot.setFohLevel(value / 127.0f);
+      return true;
+    }
+    if (binding.action == StageControl::iem && slot.getIemCC() == RackSlot::kInheritMixerCc) {
+      slot.setIemLevel(value / 127.0f);
+      return true;
+    }
+    if (binding.action == StageControl::mute && slot.getMuteCC() == RackSlot::kInheritMixerCc) {
+      if (pressed)
+        slot.setBypass(!slot.isBypassed());
+      return true;
+    }
+    return false;
+  }
+
   void changeListenerCallback(juce::ChangeBroadcaster *source) override;
 
   void dispatchNotepadMidiAction(const juce::String& action) {
@@ -798,6 +861,23 @@ private:
       return;
     }
 
+    if (incomingMsg.isNoteOn() || incomingMsg.isNoteOff()) {
+      const bool on = incomingMsg.isNoteOn();
+      const int note = incomingMsg.getNoteNumber();
+      const int channel = incomingMsg.getChannel();
+      auto& stage = Fanfare::StageSetupManager::getInstance();
+      if (on && Fanfare::MidiLearnBus::getInstance().handleStageNote(note, channel, srcDevName)) {
+        stage.consumeLearnedNote(srcDevName, channel, note);
+        return;
+      }
+      if ((!on || !Fanfare::MidiLearnBus::getInstance().isArmed())
+          && stage.dispatchNote(srcDevName, channel, note, on,
+          [this](const auto& binding, int velocity, Fanfare::StageControlEdge edge) {
+            return applyStageMidiAction(binding, velocity, edge);
+          }))
+        return;
+    }
+
     // CC Learn takes precedence over live setup triggers so wiggling an already-bound
     // controller knob while armed learns the CC instead of switching songs.
     if (msg.isController()) {
@@ -805,7 +885,7 @@ private:
       int ccVal = msg.getControllerValue();
       int channel = msg.getChannel();
 
-      if (Fanfare::MidiLearnBus::getInstance().handleMidiCC(ccNum, ccVal, channel)) {
+      if (Fanfare::MidiLearnBus::getInstance().handleMidiCC(ccNum, ccVal, channel, srcDevName)) {
         return; // Intercepted by learn mode
       }
     }
@@ -876,9 +956,16 @@ private:
       int ccNum = msg.getControllerNumber();
       int channel = msg.getChannel();
       int value = msg.getControllerValue();
+      auto& stage = Fanfare::StageSetupManager::getInstance();
+      if (stage.dispatchControl(srcDevName, channel, ccNum, value,
+          [this](const auto& binding, int ccValue, Fanfare::StageControlEdge edge) {
+            return applyStageMidiAction(binding, ccValue, edge);
+          }))
+        return;
+
       auto &triggers = SetupMidiTriggers::getInstance();
       auto clickTrigger = triggers.getTrigger(SetupMidiTriggers::kClickToggleKey);
-      if (!clickTrigger.isProgramChange && clickTrigger.number == ccNum &&
+      if (!stage.hasClickControl() && !clickTrigger.isProgramChange && clickTrigger.number == ccNum &&
           (clickTrigger.channel == 0 || clickTrigger.channel == channel)) {
         const bool isPress = ccEdge == SetupMidiTriggers::CcEdge::press;
         const bool isRelease = ccEdge == SetupMidiTriggers::CcEdge::release;
@@ -900,6 +987,8 @@ private:
       const auto setupFile = triggers.findSetupForTrigger(false, ccNum, channel);
       if (auto binding = SetupMidiTriggers::parseBackingTrigger(setupFile)) {
         if (binding->slotIndex < engine.getNumSlots() &&
+            (binding->action != SetupMidiTriggers::BackingAction::playPause
+                || !stage.suppressLegacyBackingPlayPause(binding->slotIndex)) &&
             engine.getSlot(binding->slotIndex)->getMp3Player().hasBackingTrackForMidi()) {
           if (ccEdge == SetupMidiTriggers::CcEdge::press) {
             juce::Component::SafePointer<MainComponent> safeThis(this);

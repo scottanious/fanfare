@@ -5,6 +5,7 @@
 #include "FanfareEngine.h"
 #include "RigBuilder.h"
 #include "RigSerializer.h"
+#include "StageRoomEffects.h"
 
 namespace Fanfare {
 
@@ -130,6 +131,8 @@ public:
             return;
         }
 
+        Fanfare::prepareRoomEffects(loaded.rig);
+        LinkedStripProcessing::prepareSong(loaded.rig);
         // Clean Slate (freshBuild): If requested by the setup, completely unload
         // all existing plugins from the live rack first so that complex setups
         // (multi-Omnisphere, Kontakt + Zenology, heavy VSTs) build with full isolation.
@@ -144,7 +147,7 @@ public:
             juce::MessageManager::getInstance()->callAsync([st, clearDone]() {
                 if (st->alive->load(std::memory_order_acquire) &&
                     (!st->engineAlive || st->engineAlive->load(std::memory_order_acquire)))
-                    st->engine->clearAllRacks();
+                    st->engine->clearAllRacks(true);
                 clearDone->signal();
             });
             bool cleared = false;

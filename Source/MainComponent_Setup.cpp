@@ -1029,6 +1029,17 @@ void MainComponent::setupSlotComponents() {
       showCCMappingWindow(this, *slot, autoArmLearn, slot->getName());
     };
 
+    comp->onApplyLinkedProcessing = [this, i, comp](const auto& file, bool newLink, bool resetOverrides) {
+      const bool applied = engine.applyLinkedStripProcessing(i, file, newLink, resetOverrides);
+      comp->repaint();
+      return applied;
+    };
+    comp->onUpdateLinkedPreset = [this, i, comp](const auto& file) {
+      const bool updated = engine.updateLinkedStripPreset(i, file);
+      comp->repaint();
+      return updated;
+    };
+
     // Save Strip to File
     comp->onSaveStrip = [this, i] {
       fileChooser = std::make_unique<juce::FileChooser>(
@@ -1663,9 +1674,9 @@ void MainComponent::setupHeaderButtons() {
       if (safeThis == nullptr)
         return;
       if (result >= 1 && result <= 4) {
-        safeThis->engine.setFohOutputOffset((result - 1) * 2);
+        safeThis->changeOutputPair(true, (result - 1) * 2);
       } else if (result >= 11 && result <= 14) {
-        safeThis->engine.setIemOutputOffset((result - 11) * 2);
+        safeThis->changeOutputPair(false, (result - 11) * 2);
       } else if (result == 100) {
         safeThis->engine.setDefaultMidiChannel(0);
       } else if (result >= 101 && result <= 116) {

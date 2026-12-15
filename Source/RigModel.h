@@ -171,6 +171,7 @@ struct SongSlot {
     int fohCC = -1;
     int iemCC = -1;
     int muteCC = -1;
+    bool stageMixerScopes = false;
     int swapCC = -1; // alternates which of swapA/swapB chain slots is enabled
     int swapA = -1;
     int swapB = -1;
@@ -180,6 +181,7 @@ struct SongSlot {
     int outputTarget = -1;        // -1 = FOH/IEM buses, 0..N = subgroup, >=100 = direct hardware out
 
     ChannelStripSettings strip;
+    juce::var processingLink;
     std::vector<CCMapping> ccMappings;
     std::vector<CCPassthrough> ccPassthroughs;
 

@@ -11,6 +11,7 @@
 #include "Version.h"
 #include "RigSerializer.h"
 #include "SaveHistory.h"
+#include "StageSetupManager.h"
 #include "IemClickTrack.h"
 #include "MasterOutputLimiter.h"
 #include "MasterWavRecorder.h"
@@ -946,17 +947,19 @@ void processAudio(const float *const *inputData, int numInputs,
       }
     }
 
-    // IEM Click / Count-In: routes strictly to iemBus on 4+ output interfaces,
-    // and falls back to fohBus when the interface has no dedicated IEM output pair
-    // (without doubling instrument channels).
-    {
-      const int iemOffCheck = iemOutputOffset.load(std::memory_order_acquire);
-      const bool hasDedicatedIemOut =
-          iemOffCheck >= 0 && iemOffCheck < numOutputs &&
-          outputData[iemOffCheck] != nullptr;
-      iemClick.processIntoIem(iemBus, numSamples,
-                              hasDedicatedIemOut ? nullptr : &fohBus);
-    }
+    const auto routing = getOutputRouting();
+    const int fohOff = routing.foh, iemOff = routing.iem;
+    const auto isFohOutput = [fohOff](int channel) {
+      return fohOff >= 0 && (channel == fohOff || channel == fohOff + 1);
+    };
+    const auto isDedicatedIemOutput = [&](int channel) {
+      return channel >= 0 && channel < numOutputs && outputData[channel] != nullptr
+             && !isFohOutput(channel);
+    };
+    const bool hasDedicatedIem = iemOff >= 0
+        && (isDedicatedIemOutput(iemOff) || isDedicatedIemOutput(iemOff + 1));
+    iemClick.processIntoIem(iemBus, numSamples,
+                           !hasDedicatedIem && routing.clickOnMain ? &fohBus : nullptr);
 
     // Backing Track Engine: route any split-stereo Click/Cue or Count-In
     // strictly into iemBus (never FOH).
@@ -1115,12 +1118,6 @@ void processAudio(const float *const *inputData, int numInputs,
     }
 
     // --- Copy Buses to Hardware Outputs ---
-    // Snapshot the atomic offsets ONCE per block: the setters can write from the
-    // message thread, so reading them several times (bounds-check then index)
-    // would be a check-then-use race that could index outputData out of bounds.
-    const int fohOff = fohOutputOffset.load(std::memory_order_acquire);
-    const int iemOff = iemOutputOffset.load(std::memory_order_acquire);
-
     if (!isSwitching) {
       // Route FOH to configured outputs (default: 1+2)
       if (fohOff >= 0 && fohOff < numOutputs && outputData[fohOff] != nullptr) {
@@ -1131,14 +1128,13 @@ void processAudio(const float *const *inputData, int numInputs,
                                             fohBus.getReadPointer(1), numSamples);
       }
 
-      // Route IEM to configured outputs (default: 3+4)
-      if (iemOff >= 0 && iemOff < numOutputs && outputData[iemOff] != nullptr) {
+      // Never overwrite a channel already carrying the house mix.
+      if (iemOff >= 0 && isDedicatedIemOutput(iemOff))
         juce::FloatVectorOperations::copy(outputData[iemOff],
                                           iemBus.getReadPointer(0), numSamples);
-        if (iemOff + 1 < numOutputs && outputData[iemOff + 1] != nullptr)
-          juce::FloatVectorOperations::copy(outputData[iemOff + 1],
-                                            iemBus.getReadPointer(1), numSamples);
-      }
+      if (iemOff >= 0 && isDedicatedIemOutput(iemOff + 1))
+        juce::FloatVectorOperations::copy(outputData[iemOff + 1],
+                                          iemBus.getReadPointer(1), numSamples);
 
       // Route Direct Hardware Outputs from individual slots
       for (size_t i = 0; i < slots.size(); ++i) {
@@ -1284,7 +1280,11 @@ void importRigFromJson(const juce::String &json) {
       }
     }
   }
-void applyRig(const juce::var &rig);
+bool applyRig(const juce::var &rig);
+bool resetForNewSong();
+std::vector<Fanfare::StageControlBinding> getSongMixerControls();
+void inheritStageMixerControl(Fanfare::StageControl action, int strip);
+const std::vector<Fanfare::StageControlBinding>& getLegacyMixerConflicts() const { return legacyMixerConflicts; }
 void performLegacyMigration();
 Fanfare::Song getSongRepresentation(const juce::String& songName = "Current Rig");
 void importRigFromSong(const Fanfare::Song& song) {
@@ -1294,6 +1294,8 @@ void importRigFromSong(const Fanfare::Song& song) {
 
   
 Fanfare::SongSlot exportSlot(int slotIdx);
+bool applyLinkedStripProcessing(int slotIdx, const juce::File& file, bool newLink, bool resetOverrides);
+bool updateLinkedStripPreset(int slotIdx, const juce::File& file);
 void importSlot(int slotIdx, const Fanfare::SongSlot& songSlot);
 // Apply a SongSlot preset directly (e.g. from drag-and-drop). Thread-safe:
   // takes the engine lock.
@@ -1312,6 +1314,9 @@ void saveRigToFile() {
 
   
 void loadRigFromFile();
+juce::var captureMasterEffects();
+void applyStageRoomEffects(const juce::var& room);
+void applyMasterEffects(const juce::var& data);
 juce::var getPluginVar(juce::AudioPluginInstance *plugin);
 juce::String normalizePath(const juce::String &path) const;
 juce::var songSlotToPluginVar(const Fanfare::PluginState& ps);
@@ -1360,7 +1365,7 @@ void clearMasterChains();
 bool findPrimaryPluginDescription(const juce::String &path,
                                   juce::PluginDescription &outDesc,
                                   juce::String &outError);
-void clearAllRacks();
+void clearAllRacks(bool preserveRoomEffects = false);
 void clearSlotChain(int slotIdx);
 bool isCurrentRigFreshBuild() const { return currentRigFreshBuild.load(); }
   
@@ -1511,9 +1516,32 @@ void setFohOutputOffset(int offset) { fohOutputOffset = offset; }
   
 void setIemOutputOffset(int offset) { iemOutputOffset = offset; }
   
-int getFohOutputOffset() const { return fohOutputOffset; }
-  
-int getIemOutputOffset() const { return iemOutputOffset; }
+struct OutputRouting {
+  int foh, iem;
+  bool clickOnMain;
+};
+
+void setStageOutputRouting(bool ownsPairs, int foh, int iem, bool clickOnMain) {
+  const auto encode = [](int channel) { return (uint32_t)juce::jlimit(-1, 254, channel) + 1u; };
+  const auto bits = encode(foh) | (encode(iem) << 8)
+                    | (ownsPairs ? 1u << 16 : 0u) | (clickOnMain ? 1u << 17 : 0u);
+  stageOutputRouting.store(bits, std::memory_order_release);
+}
+
+bool stageOwnsOutputPairs() const {
+  return (stageOutputRouting.load(std::memory_order_acquire) & (1u << 16)) != 0;
+}
+
+OutputRouting getOutputRouting() const {
+  const auto bits = stageOutputRouting.load(std::memory_order_acquire);
+  const bool ownsPairs = (bits & (1u << 16)) != 0;
+  return {ownsPairs ? (int)(bits & 0xff) - 1 : fohOutputOffset.load(),
+          ownsPairs ? (int)((bits >> 8) & 0xff) - 1 : iemOutputOffset.load(),
+          (bits & (1u << 17)) != 0};
+}
+
+int getFohOutputOffset() const { return getOutputRouting().foh; }
+int getIemOutputOffset() const { return getOutputRouting().iem; }
 
   
 void triggerPanic() { panicTriggered.store(true); }
@@ -1726,10 +1754,14 @@ std::atomic<int> defaultMidiChannel{FanfareConstants::kDefaultMidiChannel};
 std::atomic<int> programChangeMode{PcIgnoreAll};
 // 1 = legacy behaviour
 
+  // Stage output pairs and Click policy are published together to the audio thread.
+  std::atomic<uint32_t> stageOutputRouting{1u << 17};
+  juce::var songMasterEffects; // Song-owned data while a Stage Setup is providing the live chains.
   std::atomic<int> fohOutputOffset{0};
 // Hardware channels 1+2
   std::atomic<int> iemOutputOffset{2};
 // Hardware channels 3+4
+  std::vector<Fanfare::StageControlBinding> legacyMixerConflicts;
   std::atomic<bool> currentRigFreshBuild{false};
 mutable juce::CriticalSection lock;
   mutable std::timed_mutex formatManagerMutex;
