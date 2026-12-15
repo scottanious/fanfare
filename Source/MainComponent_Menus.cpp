@@ -2806,6 +2806,9 @@ void MainComponent::showStageSetupsDialog() {
     controls.stripName = [safe](int strip) {
       return safe == nullptr ? juce::String{} : safe->engine.getSlot(strip)->getName();
     };
+    controls.songName = [safe] {
+      return safe == nullptr ? juce::String{} : safe->currentRigFile.getFileNameWithoutExtension();
+    };
     controls.available = [safe](Fanfare::StageControl action, int strip) {
       if (safe == nullptr)
         return false;
@@ -2835,6 +2838,7 @@ void MainComponent::showStageSetupsDialog() {
     };
     juce::DialogWindow::LaunchOptions window;
     window.dialogTitle = "Stage Setup Controls";
+    window.dialogBackgroundColour = ThemeManager::get(Theme::Role::panel);
     window.content.setOwned(new Fanfare::StageControlsPanel(std::move(controls)));
     window.componentToCentreAround = &anchor;
     window.useNativeTitleBar = true;

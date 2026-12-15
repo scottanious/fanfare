@@ -1,6 +1,8 @@
 #pragma once
 
+#include "ButtonRoles.h"
 #include "StageControlLearn.h"
+#include "ThemeManager.h"
 
 namespace Fanfare {
 
@@ -10,6 +12,7 @@ public:
     struct Callbacks {
         std::function<int()> stripLimit;
         std::function<juce::String(int)> stripName;
+        std::function<juce::String()> songName;
         std::function<bool(StageControl, int)> available;
         std::function<int(StageControl, int)> legacyMixerCC;
         std::function<void(StageControl, int)> inheritLegacyMixer;
@@ -17,7 +20,11 @@ public:
     };
 
     explicit StageControlsPanel(Callbacks c) : callbacks(std::move(c)) {
-        search.setTextToShowWhenEmpty("Search actions, MIDI numbers or device roles", juce::Colours::grey);
+        setOpaque(true);
+        addAndMakeVisible(setupContext);
+        addAndMakeVisible(songContext);
+        for (auto* label : {&setupContext, &songContext})
+            label->setFont(juce::FontOptions(15.0f, juce::Font::bold));
         search.onTextChange = [this] { rebuild(); };
         addAndMakeVisible(search);
         addAndMakeVisible(list);
@@ -31,6 +38,11 @@ public:
         addAndMakeVisible(scope);
         for (auto* button : {&learn, &useSetup, &clearSetup, &disable, &legacy})
             addAndMakeVisible(*button);
+        setButtonRole(learn, ButtonRole::Primary);
+        setButtonRole(useSetup, ButtonRole::Standard);
+        setButtonRole(clearSetup, ButtonRole::Standard);
+        setButtonRole(disable, ButtonRole::Standard);
+        setButtonRole(legacy, ButtonRole::Standard);
         learn.onClick = [this] { beginLearn(); };
         useSetup.onClick = [this] { editSongSelection(false); };
         clearSetup.onClick = [this] { clearSharedSelection(); };
@@ -38,8 +50,9 @@ public:
         list.setRowHeight(42);
         legacy.onClick = [this] { callbacks.showLegacyMixer(legacy); };
         StageSetupManager::getInstance().addChangeListener(this);
+        lookAndFeelChanged();
         rebuild();
-        setSize(790, 450);
+        setSize(790, 480);
     }
 
     ~StageControlsPanel() override {
@@ -47,8 +60,30 @@ public:
         StageSetupManager::getInstance().removeChangeListener(this);
     }
 
+    void paint(juce::Graphics& g) override {
+        g.fillAll(ThemeManager::get(Theme::Role::panel));
+    }
+
+    void lookAndFeelChanged() override {
+        const auto& theme = ThemeManager::getInstance().active();
+        list.setColour(juce::ListBox::backgroundColourId, theme.sunken);
+        list.setColour(juce::ListBox::outlineColourId, theme.border);
+        list.setOutlineThickness(1);
+        search.setColour(juce::TextEditor::backgroundColourId, theme.sunken);
+        search.setColour(juce::TextEditor::textColourId, theme.text);
+        search.setColour(juce::TextEditor::outlineColourId, theme.border);
+        search.setTextToShowWhenEmpty("Search actions, MIDI numbers or device roles", theme.textDim);
+        for (auto* label : {&setupContext, &songContext, &status})
+            label->setColour(juce::Label::textColourId, theme.text);
+        repaint();
+    }
+
     void resized() override {
         auto area = getLocalBounds().reduced(12);
+        auto context = area.removeFromTop(30);
+        setupContext.setBounds(context.removeFromLeft(context.getWidth() / 2));
+        songContext.setBounds(context);
+        area.removeFromTop(4);
         search.setBounds(area.removeFromTop(30));
         area.removeFromTop(8);
         auto buttons = area.removeFromBottom(32);
@@ -81,13 +116,13 @@ private:
         if (!juce::isPositiveAndBelow(number, getNumRows()))
             return;
         const auto& row = rows[static_cast<size_t>(number)];
+        const auto& theme = ThemeManager::getInstance().active();
         if (selected)
-            g.fillAll(findColour(juce::TextEditor::highlightColourId));
-        g.setColour(findColour(juce::Label::textColourId));
+            g.fillAll(theme.sunken.interpolatedWith(theme.accent, 0.24f));
+        g.setColour(theme.text);
         g.setFont(14.0f);
         g.drawFittedText(row.name, 8, 0, width / 2 - 8, height, juce::Justification::centredLeft, 1);
-        if (!row.available)
-            g.setOpacity(0.65f);
+        g.setColour(row.available ? theme.text : theme.textDim);
         const int lineHeight = row.sharedBehindSong.isEmpty() ? height : height / 2;
         g.drawFittedText(row.details, width / 2, 0, width / 2 - 8, lineHeight,
                          juce::Justification::centredLeft, 1);
@@ -128,6 +163,9 @@ private:
         rows.clear();
         auto& manager = StageSetupManager::getInstance();
         const auto setup = manager.getActiveSetup();
+        setupContext.setText("Setup  ·  " + setup.name, juce::dontSendNotification);
+        const auto name = callbacks.songName ? callbacks.songName() : juce::String{};
+        songContext.setText("Song  ·  " + (name.isNotEmpty() ? name : "Untitled song"), juce::dontSendNotification);
         const auto song = manager.getSongControlOverrides();
         const auto query = search.getText().trim();
         int previousRow = -1;
@@ -304,7 +342,7 @@ private:
     std::vector<Row> rows;
     juce::TextEditor search;
     juce::ListBox list{"Stage Setup controls", this};
-    juce::Label status;
+    juce::Label setupContext, songContext, status;
     juce::ComboBox scope;
     juce::TextButton learn{"Learn MIDI"}, useSetup{"Use Stage Setup"}, clearSetup{"Clear setup mapping"},
         disable{"Disable in song"}, legacy{"Fader profiles / import"};
