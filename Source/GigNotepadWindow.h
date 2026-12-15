@@ -47,19 +47,23 @@ public:
     }
 
     void closeButtonPressed() override {
+        static_cast<GigNotepadComponent*>(getContentComponent())->cancelMidiLearn();
         saveWindowPosition();
         if (isFullScreen())
             setFullScreen(false);
         setVisible(false);
     }
 
-    void nextPdfPage() {
-        if (isShowing() && !isMinimised())
-            static_cast<GigNotepadComponent*>(getContentComponent())->nextPdfPage();
-    }
-    void prevPdfPage() {
-        if (isShowing() && !isMinimised())
-            static_cast<GigNotepadComponent*>(getContentComponent())->prevPdfPage();
+    void handleMidiAction(const juce::String& action) {
+        if (!isShowing() || isMinimised())
+            return;
+        auto* notepad = static_cast<GigNotepadComponent*>(getContentComponent());
+        if (action == SetupMidiTriggers::kPdfNextPageKey)
+            notepad->nextPdfPage();
+        else if (action == SetupMidiTriggers::kPdfPrevPageKey)
+            notepad->prevPdfPage();
+        else if (SetupMidiTriggers::isPracticeSeek(action))
+            notepad->seekBackingTrack(action);
     }
 
 #if JUCE_MAC
