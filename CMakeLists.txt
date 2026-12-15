@@ -230,6 +230,7 @@ set(FANFARE_SHARED_SOURCES
     Source/Synth/SoundFont/ui/NowPlayingThumbResolver.cpp
     Source/Synth/SoundFont/ui/NowPlayingCard.cpp
     $<$<PLATFORM_ID:Darwin>:Source/ClapMacGuiHelper.mm>
+    $<$<PLATFORM_ID:Windows>:Source/WindowsPdfChartViewer.cpp>
     Source/Web/OpenRigWebServer.cpp
     Source/Web/PluginMirrorCapture.cpp
     Source/Web/PluginMirrorInput.cpp
@@ -316,7 +317,9 @@ set(FANFARE_LINK_LIBS
     juce::juce_gui_extra
 )
 
-if(NOT WIN32)
+if(WIN32)
+    list(APPEND FANFARE_LINK_LIBS windowsapp)
+else()
     find_package(SQLite3 REQUIRED)
     if(TARGET SQLite3::SQLite3)
         list(APPEND FANFARE_LINK_LIBS SQLite3::SQLite3)
