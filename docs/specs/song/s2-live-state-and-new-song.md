@@ -1,0 +1,19 @@
+# S2. Live state and New Song
+
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+
+- Playback position, play/pause, running click, solo, held notes, button edges, pending actions, learn capture and preload jobs MUST be runtime state. Loading a document starts with stopped song playback and click. A future deliberate auto-start feature requires its own saved policy.
+- A new song MUST be created from the same declared defaults used to interpret absent fields on a new document. The operation clears previous song bindings, attachments, linked processing, snapshots, outgoing MIDI and transient state. Stage Setup hardware, the Stage mixer defaults and room processing still resolve for the new song. A discard prompt MUST follow actual authored changes, including click settings, mix, notes or attachments. A loudness change or other runtime action only counts as authored when handled according to S3.
+- The application MUST distinguish an edit to authored state from a temporary live action. Every state-changing operation needs a defined capture policy, including mixer levels and PDF page turns. Session recovery data may remember a position or selection using the declared fields for that session. Explicit Save projects the documented authored or captured state into the song file.
+- Song-scoped actions deferred onto another thread MUST capture the intended song instance. The destination verifies that instance before applying the action. The same principle applies to a Learn operation targeted at a particular song, Stage Setup or device assignment.
+
+## Acceptance examples
+
+| Given | Action | Expected result |
+| --- | --- | --- |
+| A deferred action or Learn capture is pending for song A. | Commit B before the deferred work runs. | The action cannot affect B or save a binding in B. |
+| A is playing, with a loaded chart, a non-default click and a song mapping exception. | Create New Song. | The confirmation recognizes authored state. After commit the new song has blank attachments and song mappings, stopped transport and the Stage Setup's inherited defaults. |
+
+## Related specs
+
+[S1 Song transition](s1-song-transition.md) · [S3 Song save and schema](s3-song-save-and-schema.md) · [C4 Execution boundary and compatibility](../control/c4-execution-boundary-and-compatibility.md) · [P3 Chart and backing targets](p3-chart-and-backing-targets.md)
