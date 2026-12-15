@@ -24,16 +24,18 @@ public:
         addAndMakeVisible(status);
         status.setText("Select an action to learn or edit its assignment.", juce::dontSendNotification);
         status.setMinimumHorizontalScale(0.75f);
-        scope.addItem("Stage Setup", 1);
-        scope.addItem("This song", 2);
+        scope.addItem("Learn for Stage Setup", 1);
+        scope.addItem("Learn for this song", 2);
         scope.setSelectedId(1);
         scope.onChange = [this] { updateButtons(); };
         addAndMakeVisible(scope);
-        for (auto* button : {&learn, &clear, &disable, &legacy})
+        for (auto* button : {&learn, &useSetup, &clearSetup, &disable, &legacy})
             addAndMakeVisible(*button);
         learn.onClick = [this] { beginLearn(); };
-        clear.onClick = [this] { editSelection(false); };
-        disable.onClick = [this] { editSelection(true); };
+        useSetup.onClick = [this] { editSongSelection(false); };
+        clearSetup.onClick = [this] { clearSharedSelection(); };
+        disable.onClick = [this] { editSongSelection(true); };
+        list.setRowHeight(42);
         legacy.onClick = [this] { callbacks.showLegacyMixer(legacy); };
         StageSetupManager::getInstance().addChangeListener(this);
         rebuild();
@@ -50,11 +52,13 @@ public:
         search.setBounds(area.removeFromTop(30));
         area.removeFromTop(8);
         auto buttons = area.removeFromBottom(32);
-        scope.setBounds(buttons.removeFromLeft(135).reduced(2));
-        learn.setBounds(buttons.removeFromLeft(105).reduced(2));
-        clear.setBounds(buttons.removeFromLeft(135).reduced(2));
-        disable.setBounds(buttons.removeFromLeft(105).reduced(2));
-        legacy.setBounds(buttons.removeFromRight(170).reduced(2));
+        const int width = buttons.getWidth();
+        scope.setBounds(buttons.removeFromLeft(width * 21 / 100).reduced(2));
+        learn.setBounds(buttons.removeFromLeft(width * 12 / 100).reduced(2));
+        useSetup.setBounds(buttons.removeFromLeft(width * 17 / 100).reduced(2));
+        clearSetup.setBounds(buttons.removeFromLeft(width * 16 / 100).reduced(2));
+        disable.setBounds(buttons.removeFromLeft(width * 15 / 100).reduced(2));
+        legacy.setBounds(buttons.reduced(2));
         status.setBounds(area.removeFromBottom(28));
         list.setBounds(area);
     }
@@ -65,6 +69,7 @@ private:
         int strip;
         juce::String name;
         juce::String details;
+        juce::String sharedBehindSong;
         bool hasShared = false;
         bool hasOverride = false;
         bool available = true;
@@ -83,7 +88,19 @@ private:
         g.drawFittedText(row.name, 8, 0, width / 2 - 8, height, juce::Justification::centredLeft, 1);
         if (!row.available)
             g.setOpacity(0.65f);
-        g.drawFittedText(row.details, width / 2, 0, width / 2 - 8, height, juce::Justification::centredLeft, 1);
+        const int lineHeight = row.sharedBehindSong.isEmpty() ? height : height / 2;
+        g.drawFittedText(row.details, width / 2, 0, width / 2 - 8, lineHeight,
+                         juce::Justification::centredLeft, 1);
+        if (row.sharedBehindSong.isNotEmpty())
+            g.drawFittedText(row.sharedBehindSong, width / 2, lineHeight, width / 2 - 8,
+                             height - lineHeight, juce::Justification::centredLeft, 1);
+    }
+
+    juce::String getNameForRow(int number) override {
+        if (!juce::isPositiveAndBelow(number, getNumRows()))
+            return {};
+        const auto& row = rows[static_cast<size_t>(number)];
+        return row.name + ", " + row.details + (row.sharedBehindSong.isEmpty() ? "" : ", " + row.sharedBehindSong);
     }
 
     void selectedRowsChanged(int) override { updateButtons(); }
@@ -124,7 +141,7 @@ private:
                 const auto shared = std::find_if(setup.controls.begin(), setup.controls.end(), matches);
                 const auto local = std::find_if(song.begin(), song.end(), matches);
                 Row row{action.action, strip,
-                    juce::String(action.group) + " / " + action.label, {},
+                    juce::String(action.group) + " / " + action.label, {}, {},
                     shared != setup.controls.end(), local != song.end(), callbacks.available(action.action, strip)};
                 if (strip > 0)
                     row.name += " / " + juce::String(strip) + " " + callbacks.stripName(strip);
@@ -134,14 +151,17 @@ private:
                 } else if (legacy != -1) {
                     row.hasOverride = true;
                     row.details = legacy < 0 ? "Disabled for this song"
-                                             : "Song / legacy CC " + juce::String(legacy);
+                                             : "Song CC " + juce::String(legacy);
                 } else if (row.hasShared)
                     row.details = "Setup / " + describe(setup, *shared);
                 else
                     row.details = "No Stage Setup assignment";
+                if (row.hasOverride && row.hasShared)
+                    row.sharedBehindSong = "Overrides setup / " + describe(setup, *shared);
                 if (!row.available)
                     row.details += " / unavailable";
-                if (query.isNotEmpty() && !(row.name + " " + row.details).containsIgnoreCase(query))
+                if (query.isNotEmpty()
+                    && !(row.name + " " + row.details + " " + row.sharedBehindSong).containsIgnoreCase(query))
                     continue;
                 if (previous && previous->action == row.action && previous->strip == strip)
                     previousRow = static_cast<int>(rows.size());
@@ -159,11 +179,11 @@ private:
 
     void updateButtons() {
         const auto row = selected();
-        const bool song = scope.getSelectedId() == 2;
         learn.setEnabled(row.has_value());
-        clear.setButtonText(song ? "Use Stage Setup" : "Clear assignment");
-        clear.setEnabled(row && (song ? row->hasOverride : row->hasShared));
-        disable.setEnabled(song && row.has_value());
+        useSetup.setButtonText(row && !row->hasShared ? "Clear song mapping" : "Use Stage Setup");
+        useSetup.setEnabled(row && row->hasOverride);
+        clearSetup.setEnabled(row && row->hasShared);
+        disable.setEnabled(row.has_value());
     }
 
     void beginLearn() {
@@ -223,7 +243,7 @@ private:
             });
     }
 
-    void editSelection(bool disabled) {
+    void editSongSelection(bool disabled) {
         const auto row = selected();
         if (!row)
             return;
@@ -232,14 +252,46 @@ private:
         binding.action = row->action;
         binding.strip = row->strip;
         binding.disabled = disabled;
-        const bool song = scope.getSelectedId() == 2;
-        const auto id = manager.getActiveSetupId();
-        const bool success = song ? manager.setSongControl(id, binding) : manager.setControl(id, binding);
-        if (success && song)
+        const bool success = manager.setSongControl(manager.getActiveSetupId(), binding);
+        if (success)
             callbacks.inheritLegacyMixer(row->action, row->strip);
-        status.setText(success ? (song ? "Save the song to keep this change." : "Assignment cleared.")
-                               : "Assignment could not be changed.", juce::dontSendNotification);
+        const auto message = disabled ? "Disabled for this song. Save the song to keep this change."
+            : row->hasShared ? "Using the Stage Setup mapping. Save the song to keep this change."
+                             : "Song mapping cleared. Save the song to keep this change.";
+        status.setText(success ? message : "Assignment could not be changed.",
+                       juce::dontSendNotification);
         rebuild();
+    }
+
+    void clearSharedSelection() {
+        const auto row = selected();
+        if (!row || !row->hasShared)
+            return;
+        auto& manager = StageSetupManager::getInstance();
+        const auto setup = manager.getActiveSetup();
+        const auto previous = manager.getControl(row->action, row->strip);
+        juce::Component::SafePointer<StageControlsPanel> safe(this);
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withTitle("Clear Stage Setup mapping")
+            .withMessage("Remove the shared mapping for " + row->name + " from " + setup.name
+                         + "? This applies to every song using that setup.")
+            .withButton("Clear setup mapping").withButton("Cancel").withAssociatedComponent(this),
+            [safe, row = *row, id = setup.id, previous](int result) {
+                if (safe == nullptr || result != 1 || !previous)
+                    return;
+                auto& manager = StageSetupManager::getInstance();
+                const auto current = manager.getControl(row.action, row.strip);
+                if (manager.getActiveSetupId() != id || !current || current->cc != previous->cc
+                    || current->channel != previous->channel || current->role != previous->role
+                    || current->gesture != previous->gesture || current->follow != previous->follow)
+                    return;
+                StageControlBinding binding;
+                binding.action = row.action;
+                binding.strip = row.strip;
+                if (manager.setControl(id, binding))
+                    safe->status.setText("Stage Setup mapping cleared.", juce::dontSendNotification);
+                safe->rebuild();
+            });
     }
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override {
@@ -254,8 +306,8 @@ private:
     juce::ListBox list{"Stage Setup controls", this};
     juce::Label status;
     juce::ComboBox scope;
-    juce::TextButton learn{"Learn MIDI"}, clear{"Clear assignment"}, disable{"Disable here"},
-        legacy{"Fader profiles / import"};
+    juce::TextButton learn{"Learn MIDI"}, useSetup{"Use Stage Setup"}, clearSetup{"Clear setup mapping"},
+        disable{"Disable in song"}, legacy{"Fader profiles / import"};
 };
 
 } // namespace Fanfare
