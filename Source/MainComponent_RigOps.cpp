@@ -750,47 +750,55 @@ void MainComponent::updateSetupButtonLabels() {
 
 // Loading overlay helpers (recovered after MainComponent.cpp truncation)
 void MainComponent::resetToNewSong() {
-  bool anyLoaded = false;
-  for (int i = 0; i < engine.getNumSlots() && !anyLoaded; ++i)
-    if (auto *s = engine.getSlot(i))
-      for (int c = 0; c < RackSlot::kMaxChainSlots; ++c)
-        if (s->getPluginInstance(c) != nullptr || s->isChainSlotMidiOut(c) ||
-            s->isChainSlotSynth(c) || s->isChainSlotFm(c) ||
-            s->isChainSlotB3(c) || s->isChainSlotEp(c) ||
-            s->isChainSlotPedalboard(c))
-          anyLoaded = true;
-  for (int i = 0; i < 3 && !anyLoaded; ++i)
-    if (!engine.getMasterPluginName(true, i).isEmpty() ||
-        !engine.getMasterPluginName(false, i).isEmpty())
-      anyLoaded = true;
+  if (transitioner != nullptr && transitioner->isBusy()) {
+    showSongStatus("Let the current song finish loading before starting a new one.");
+    return;
+  }
+
+  bool anyLoaded = currentRigFile != juce::File{}
+      || !Fanfare::StageSetupManager::getInstance().getSongControlOverrides().empty();
+  for (int i = 0; i < engine.getNumSlots() && !anyLoaded; ++i) {
+    const auto* slot = engine.getSlot(i);
+    if (slot == nullptr)
+      continue;
+    auto& player = engine.getSlot(i)->getMp3Player();
+    anyLoaded = player.hasAnyTracks() || player.getBoundTrackPath().isNotEmpty()
+        || slot->getFohCC() != RackSlot::kInheritMixerCc
+        || slot->getIemCC() != RackSlot::kInheritMixerCc
+        || slot->getMuteCC() != RackSlot::kInheritMixerCc;
+    for (int c = 0; c < RackSlot::kMaxChainSlots && !anyLoaded; ++c)
+      anyLoaded = slot->getPluginInstance(c) != nullptr || slot->isChainSlotMidiOut(c) ||
+          slot->isChainSlotSynth(c) || slot->isChainSlotFm(c) || slot->isChainSlotB3(c) ||
+          slot->isChainSlotEp(c) || slot->isChainSlotPedalboard(c) || slot->isChainSlotSoundFont(c);
+  }
+  for (const auto& note : engine.getNotes())
+    anyLoaded = anyLoaded || note.content.isNotEmpty() || note.pdfPath.isNotEmpty();
 
   auto performReset = [this] {
+    if (transitioner != nullptr && transitioner->isBusy())
+      return;
     closeAllPluginWindows();
-  closeNoteRangeOverlay();
-    engine.clearAllRacks(true);
-    engine.resetScenesToDefault();
+    closeNoteRangeOverlay();
+    if (!engine.resetForNewSong()) {
+      showSongStatus("Could not start a new song while audio was busy.");
+      return;
+    }
     currentRigFile = juce::File{};
     currentSetupIndex = -1;
     setupNameLabel.setText("Untitled song", juce::dontSendNotification);
-    for (int i = 0; i < engine.getNumSlots(); ++i) {
-      if (auto *s = engine.getSlot(i)) {
-        if (i == 0)
-          s->setName("Monitor In");
-        else if (i == 1)
-          s->setName("Keyboard");
-        else
-          s->setName("Slot " + juce::String(i + 1));
-      }
-    }
-    for (auto *c : rackSlotComponents) {
-      c->updateOutputSelector();
-      c->repaint();
+    refreshSlotMidiDeviceRouting();
+    for (auto* strip : rackSlotComponents) {
+      strip->updateOutputSelector();
+      strip->repaint();
     }
     refreshSceneButtons();
     refreshSnapshotRail();
     updatePreloadStatus();
     syncVisibleStripsToRig(true);
+    if (rackSlotComponents.size() > 1)
+      rackSlotComponents[1]->setCollapsed(false);
     resized();
+    rackViewport.setViewPosition(0, 0);
     repaint();
   };
 
@@ -804,8 +812,8 @@ void MainComponent::resetToNewSong() {
       juce::MessageBoxOptions()
           .withIconType(juce::MessageBoxIconType::QuestionIcon)
           .withTitle("New song")
-          .withMessage("Start a new empty song? Currently loaded plugins will "
-                       "be unloaded.")
+          .withMessage("Start a new empty song? This clears the current song's "
+                       "tracks, inputs, and MIDI overrides.")
           .withButton("New song")
           .withButton("Cancel"),
       [safeThis, performReset](int result) {

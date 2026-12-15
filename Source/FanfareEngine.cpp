@@ -1848,15 +1848,13 @@ void FanfareEngine::inheritStageMixerControl(Fanfare::StageControl action, int s
       slot->setMuteCC(RackSlot::kInheritMixerCc);
 }
 
-void FanfareEngine::applyRig(const juce::var &song)
+bool FanfareEngine::applyRig(const juce::var &song)
 {
     auto rig = song.clone();
     Fanfare::prepareRoomEffects(rig);
     Fanfare::LinkedStripProcessing::prepareSong(rig);
     if (!rig.isObject())
-      return;
-
-    Fanfare::StageSetupManager::getInstance().loadSongControls(rig.getProperty("stageControlOverrides", {}));
+      return false;
 
     struct ReapFlushOnExit {
       FanfareEngine &eng;
@@ -1865,8 +1863,9 @@ void FanfareEngine::applyRig(const juce::var &song)
 
     ScopedAudioQuietWindow quietWindow(*this);
     if (!quietWindow.acquired())
-      return;
+      return false;
     juce::ScopedLock sl(lock);
+    Fanfare::StageSetupManager::getInstance().loadSongControls(rig.getProperty("stageControlOverrides", {}));
 
     // Note: ScopedAudioQuietWindow pauses audio processing cleanly without spinning or priority inversions.
     // Displaced plugins are moved into pendingReapPlugins and destroyed by ReapFlushOnExit AFTER
@@ -2488,7 +2487,35 @@ void FanfareEngine::applyRig(const juce::var &song)
       fadeSamples = currentBlockSize;
     postLoadFadeTotal.store(fadeSamples);
     postLoadFadeRemaining.store(fadeSamples);
+    return true;
   }
+
+bool FanfareEngine::resetForNewSong()
+{
+    Fanfare::Song song;
+    song.slots.resize(static_cast<size_t>(getNumSlots()));
+    for (int i = 0; i < getNumSlots(); ++i) {
+      auto& strip = song.slots[static_cast<size_t>(i)];
+      strip.name = i == 0 ? "Monitor In" : i == 1 ? "Keyboard" : "Slot " + juce::String(i);
+      strip.fohEnabled = i != 0;
+      strip.inputStereo = i > 0;
+      strip.allowedCCs = {1, 64};
+      strip.stageMixerScopes = true;
+    }
+
+    if (!applyRig(Fanfare::RigSerializer::songToVar(song)))
+      return false;
+
+    resetScenesToDefault();
+    iemClick.setEnabled(false);
+    if (isMidiClockInEnabled())
+      songClickBpm.store(120.0, std::memory_order_relaxed);
+    else
+      setSongClickBpm(120.0);
+    iemClick.setBeatsPerBar(4);
+    iemClick.setMode(Fanfare::IemClickTrack::Continuous);
+    return true;
+}
 
   
 
