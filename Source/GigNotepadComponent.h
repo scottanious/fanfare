@@ -8,6 +8,7 @@
 #include "MidiLearnBus.h"
 #include "SetupMidiTriggers.h"
 #include "GigBackingTransport.h"
+#include "GigNotepadMidiLearn.h"
 #include "FanfareConstants.h"
 #include <thread>
 
@@ -605,13 +606,11 @@ public:
         addChildComponent(pdfNextBtn);
 
         pdfMidiPrevBtn.setButtonText("MIDI <");
-        pdfMidiPrevBtn.setTooltip("Learn MIDI CC/PC for Previous PDF Page");
-        pdfMidiPrevBtn.onClick = [this] { armPdfMidiLearn(false); };
+        configurePageMidiButton(pdfMidiPrevBtn, SetupMidiTriggers::kPdfPrevPageKey, "PDF Previous Page");
         addChildComponent(pdfMidiPrevBtn);
 
         pdfMidiNextBtn.setButtonText("MIDI >");
-        pdfMidiNextBtn.setTooltip("Learn MIDI CC/PC for Next PDF Page");
-        pdfMidiNextBtn.onClick = [this] { armPdfMidiLearn(true); };
+        configurePageMidiButton(pdfMidiNextBtn, SetupMidiTriggers::kPdfNextPageKey, "PDF Next Page");
         addChildComponent(pdfMidiNextBtn);
 
         pdfDetachBtn.setButtonText("Detach PDF");
@@ -719,7 +718,17 @@ public:
         updatePdfVisibility();
     }
 
-    ~GigNotepadComponent() override { engine.removeNotesListener(this); }
+    ~GigNotepadComponent() override {
+        cancelMidiLearn();
+        engine.removeNotesListener(this);
+    }
+
+    void cancelMidiLearn() {
+        backingTransport.cancelMidiLearn();
+        auto& learn = Fanfare::MidiLearnBus::getInstance();
+        learn.disarmIfOwner(&pdfMidiPrevBtn);
+        learn.disarmIfOwner(&pdfMidiNextBtn);
+    }
 
     void loadFromEngine() {
         tabs = engine.getNotes();
@@ -815,6 +824,7 @@ public:
 
     void nextPdfPage() { if (showingChart) pdfViewer.nextPage(); }
     void prevPdfPage() { if (showingChart) pdfViewer.prevPage(); }
+    void seekBackingTrack(const juce::String& action) { backingTransport.seek(action); }
 
     void updatePdfVisibility() {
         const juce::String path = activeTab >= 0 && activeTab < (int)tabs.size()
@@ -853,7 +863,7 @@ public:
             button->setVisible(editing);
 
         pdfViewer.setVisible(showPdf);
-        for (auto* button : { &pdfPrevBtn, &pdfNextBtn, &pdfMidiPrevBtn, &pdfMidiNextBtn, &pdfDetachBtn })
+        for (auto* button : std::array<juce::Button*, 5>{ &pdfPrevBtn, &pdfNextBtn, &pdfMidiPrevBtn, &pdfMidiNextBtn, &pdfDetachBtn })
             button->setVisible(showPdf);
         pdfPageLabel.setVisible(showPdf);
         liveViewport.setVisible(!showPdf && !editing);
@@ -912,22 +922,16 @@ public:
             });
     }
 
-    void armPdfMidiLearn(bool isNext) {
-        juce::Component::SafePointer<GigNotepadComponent> safeThis(this);
-        Fanfare::MidiLearnBus::Target target;
-        target.label = isNext ? "PDF Next Page" : "PDF Prev Page";
-        target.targetId = isNext ? SetupMidiTriggers::kPdfNextPageKey : SetupMidiTriggers::kPdfPrevPageKey;
-        target.onBind = [safeThis, isNext](int cc) {
-            if (safeThis == nullptr) return;
-            SetupMidiTrigger t;
-            t.isProgramChange = false;
-            t.number = cc;
-            t.channel = 0;
-            SetupMidiTriggers::getInstance().setTrigger(
-                isNext ? SetupMidiTriggers::kPdfNextPageKey : SetupMidiTriggers::kPdfPrevPageKey, t);
-            (isNext ? safeThis->pdfMidiNextBtn : safeThis->pdfMidiPrevBtn).setButtonText(isNext ? ("CC" + juce::String(cc) + ">") : ("<CC" + juce::String(cc)));
+    static void configurePageMidiButton(Mp3ContextButton& button, const char* key,
+                                        const juce::String& label) {
+        const auto tooltip = "Learn a CC button or MIDI note for " + label;
+        button.setTooltip(Fanfare::notepadMidiTooltip(key, tooltip));
+        button.onClick = [&button, key, label, tooltip] {
+            Fanfare::learnNotepadMidi(button, key, label, tooltip);
         };
-        Fanfare::MidiLearnBus::getInstance().arm(std::move(target), this);
+        button.onRightClick = [&button, key, label, tooltip] {
+            Fanfare::showNotepadMidiMenu(button, key, label, tooltip);
+        };
     }
 
     void rebuildTabButtons() {
@@ -1274,7 +1278,8 @@ private:
     juce::TextEditor textEditor;
 
     PdfChartViewer pdfViewer;
-    juce::TextButton pdfPrevBtn, pdfNextBtn, pdfMidiPrevBtn, pdfMidiNextBtn, pdfDetachBtn;
+    juce::TextButton pdfPrevBtn, pdfNextBtn, pdfDetachBtn;
+    Mp3ContextButton pdfMidiPrevBtn, pdfMidiNextBtn;
     juce::Label pdfPageLabel;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
