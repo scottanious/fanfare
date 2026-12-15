@@ -17,6 +17,7 @@
 #include "CCMappingComponent.h"
 #include "StageControlLearn.h"
 #include "StageControlsPanel.h"
+#include "StageMidiLearnInventory.h"
 #include "ControllerProfile.h"
 #include <map>
 #include "FanfareLogoData.h"
@@ -2802,6 +2803,10 @@ void MainComponent::showStageSetupsDialog() {
   cbs.showMixerControls = [this](juce::Component& anchor) {
     juce::Component::SafePointer<MainComponent> safe(this);
     Fanfare::StageControlsPanel::Callbacks controls;
+    controls.inventory = [safe] {
+      return safe == nullptr ? std::vector<Fanfare::StageControlsPanel::InventoryEntry>{}
+                             : Fanfare::collectMidiLearnInventory(safe->engine);
+    };
     controls.stripLimit = [safe] { return safe == nullptr ? 1 : safe->engine.getActiveSlotLimit(); };
     controls.stripName = [safe](int strip) {
       return safe == nullptr ? juce::String{} : safe->engine.getSlot(strip)->getName();

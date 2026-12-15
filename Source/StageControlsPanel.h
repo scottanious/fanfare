@@ -10,7 +10,17 @@ namespace Fanfare {
 class StageControlsPanel final : public juce::Component, private juce::TableListBoxModel,
                                  private juce::ChangeListener {
 public:
+    enum class MappingScope { app, setup, song, instrument, configuration };
+
+    struct InventoryEntry {
+        juce::String name;
+        MappingScope scope;
+        juce::String mapping;
+        juce::String location;
+    };
+
     struct Callbacks {
+        std::function<std::vector<InventoryEntry>()> inventory;
         std::function<int()> stripLimit;
         std::function<juce::String(int)> stripName;
         std::function<juce::String()> songName;
@@ -26,7 +36,7 @@ public:
         addAndMakeVisible(songContext);
         for (auto* label : {&setupContext, &songContext})
             label->setFont(juce::FontOptions(15.0f, juce::Font::bold));
-        search.onTextChange = [this] { rebuild(); };
+        search.onTextChange = [this] { applyFilter(); };
         addAndMakeVisible(search);
         for (size_t i = 0; i < filters.size(); ++i) {
             auto& button = filters[i];
@@ -34,7 +44,7 @@ public:
             button.setRadioGroupId(1);
             button.onClick = [this, i] {
                 filter = static_cast<Filter>(i);
-                rebuild();
+                applyFilter();
             };
             addAndMakeVisible(button);
         }
@@ -95,7 +105,7 @@ public:
         search.setColour(juce::TextEditor::backgroundColourId, theme.sunken);
         search.setColour(juce::TextEditor::textColourId, theme.text);
         search.setColour(juce::TextEditor::outlineColourId, theme.border);
-        search.setTextToShowWhenEmpty("Search actions, MIDI numbers or device roles", theme.textDim);
+        search.setTextToShowWhenEmpty("Search actions, inputs or editors", theme.textDim);
         for (auto* label : {&setupContext, &songContext, &selection, &status})
             label->setColour(juce::Label::textColourId, theme.text);
         for (auto* label : {&empty, &detail})
@@ -144,13 +154,19 @@ private:
     enum class Assignment { unmapped, inherited, overridden, disabled };
 
     struct Row {
-        StageControl action;
-        int strip;
+        StageControl action = StageControl::foh;
+        int strip = -1;
         juce::String name;
         juce::String setupMapping;
         juce::String songMapping;
         Assignment assignment = Assignment::unmapped;
         bool available = true;
+        std::optional<InventoryEntry> inventory;
+
+        bool isMapped() const {
+            return inventory ? inventory->scope != MappingScope::configuration && inventory->mapping.isNotEmpty()
+                             : assignment != Assignment::unmapped;
+        }
 
         bool hasShared() const { return setupMapping.isNotEmpty(); }
         bool hasOverride() const {
@@ -158,6 +174,20 @@ private:
         }
 
         juce::String assignmentText() const {
+            if (inventory) {
+                switch (inventory->scope) {
+                    case MappingScope::app:
+                        return isMapped() ? "App-wide / " + inventory->mapping : "App-wide";
+                    case MappingScope::setup:
+                        return "Stage Setup input";
+                    case MappingScope::song:
+                        return isMapped() ? "Song mapping" : "Not mapped";
+                    case MappingScope::instrument:
+                        return isMapped() ? "Instrument mapping" : "Not mapped";
+                    case MappingScope::configuration:
+                        return "Learn in editor";
+                }
+            }
             switch (assignment) {
                 case Assignment::inherited:  return "Inherits setup";
                 case Assignment::overridden: return "Song override";
@@ -241,8 +271,6 @@ private:
     }
 
     void rebuild() {
-        const auto* current = selected();
-        const std::optional<Row> previous = current ? std::optional<Row>(*current) : std::nullopt;
         auto& manager = StageSetupManager::getInstance();
         const auto setup = manager.getActiveSetup();
         setupContext.setText(juce::String::fromUTF8("Setup  ·  ") + setup.name, juce::dontSendNotification);
@@ -253,7 +281,7 @@ private:
         for (const auto& device : juce::MidiInput::getAvailableDevices())
             devices.add(device.name);
 
-        std::vector<Row> actions;
+        allRows.clear();
         for (const auto& action : stageActions) {
             const int begin = action.needsStrip ? 1 : -1;
             const int end = action.needsStrip ? callbacks.stripLimit() : 0;
@@ -279,31 +307,50 @@ private:
                         : local != song.end() ? describe(setup, *local, devices)
                                              : "CC " + juce::String(legacy) + " (saved in song)";
                 }
-                actions.push_back(std::move(row));
+                allRows.push_back(std::move(row));
+            }
+        }
+        if (callbacks.inventory) {
+            for (auto& entry : callbacks.inventory()) {
+                Row row;
+                row.name = entry.name;
+                if (entry.scope == MappingScope::setup)
+                    row.setupMapping = entry.mapping;
+                if (entry.scope == MappingScope::song || entry.scope == MappingScope::instrument)
+                    row.songMapping = entry.mapping;
+                row.inventory = std::move(entry);
+                allRows.push_back(std::move(row));
             }
         }
         if (!filter) {
-            const auto mapped = std::any_of(actions.begin(), actions.end(), [](const auto& row) {
-                return row.assignment != Assignment::unmapped;
+            const auto mapped = std::any_of(allRows.begin(), allRows.end(), [](const auto& row) {
+                return row.isMapped();
             });
             filter = mapped ? Filter::mapped : Filter::all;
             filters[static_cast<size_t>(*filter)].setToggleState(true, juce::dontSendNotification);
         }
+        applyFilter();
+    }
 
+    void applyFilter() {
+        const auto* current = selected();
+        const std::optional<Row> previous = current ? std::optional<Row>(*current) : std::nullopt;
         rows.clear();
         int previousRow = -1;
         const auto query = search.getText().trim();
-        for (auto& row : actions) {
-            if ((*filter == Filter::mapped && row.assignment == Assignment::unmapped)
+        for (const auto& row : allRows) {
+            if ((*filter == Filter::mapped && !row.isMapped())
                 || (*filter == Filter::overrides && !row.hasOverride()))
                 continue;
             if (query.isNotEmpty()
-                && !(row.name + " " + row.setupMapping + " " + row.songMapping + " " + row.assignmentText())
-                        .containsIgnoreCase(query))
+                && !(row.name + " " + row.setupMapping + " " + row.songMapping + " " + row.assignmentText()
+                     + (row.inventory ? " " + row.inventory->location : juce::String{})).containsIgnoreCase(query))
                 continue;
-            if (previous && previous->action == row.action && previous->strip == row.strip)
+            if (previous && (row.inventory ? previous->inventory && previous->name == row.name
+                                           : !previous->inventory && previous->action == row.action
+                                               && previous->strip == row.strip))
                 previousRow = static_cast<int>(rows.size());
-            rows.push_back(std::move(row));
+            rows.push_back(row);
         }
 
         table.updateContent();
@@ -322,13 +369,18 @@ private:
 
     void updateSelection() {
         const auto* row = selected();
-        learn.setEnabled(row != nullptr || MidiLearnBus::getInstance().isArmedForOwner(this));
+        const bool canEdit = row && !row->inventory;
+        learn.setEnabled(canEdit || MidiLearnBus::getInstance().isArmedForOwner(this));
         useSetup.setButtonText(row && !row->hasShared() ? "Clear song mapping" : "Use Stage Setup");
         useSetup.setVisible(row && row->hasOverride());
-        more.setEnabled(row != nullptr);
+        more.setEnabled(canEdit);
         selection.setText(row ? row->name : "Select an action", juce::dontSendNotification);
         juce::String explanation;
-        if (row) {
+        if (row && row->inventory) {
+            explanation = row->inventory->location;
+            if (row->inventory->mapping.isNotEmpty())
+                explanation += "\n" + row->inventory->mapping;
+        } else if (row) {
             switch (row->assignment) {
                 case Assignment::inherited:
                     explanation = juce::String::fromUTF8("Uses Stage Setup mapping  ·  ") + row->setupMapping;
@@ -362,7 +414,7 @@ private:
             return;
         }
         const auto row = selected();
-        if (!row)
+        if (!row || row->inventory)
             return;
         auto& manager = StageSetupManager::getInstance();
         const auto setup = manager.getActiveSetup();
@@ -420,7 +472,7 @@ private:
 
     void showMore() {
         const auto* row = selected();
-        if (row == nullptr)
+        if (!row || row->inventory)
             return;
         auto& manager = StageSetupManager::getInstance();
         const auto setupId = manager.getActiveSetupId();
@@ -493,7 +545,7 @@ private:
     }
 
     Callbacks callbacks;
-    std::vector<Row> rows;
+    std::vector<Row> allRows, rows;
     std::optional<Filter> filter;
     juce::TextEditor search;
     juce::TableListBox table;
