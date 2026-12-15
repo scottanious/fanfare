@@ -8,156 +8,27 @@
 #include "MidiLearnBus.h"
 #include "SetupMidiTriggers.h"
 #include "GigBackingTransport.h"
-#include "FanfareConstants.h"
-#include <thread>
-
 #if JUCE_MAC
 #include "MacPdfChartViewer.h"
+#elif JUCE_WINDOWS
+#include "WindowsPdfChartViewer.h"
 #else
 class PdfChartViewer : public juce::Component {
 public:
-    PdfChartViewer() { setOpaque(true); setWantsKeyboardFocus(true); }
-
     std::function<void(int, int)> onPageChanged;
-
-    void loadPdf(const juce::File& file, int initialPage = 0) {
-        currentPage = juce::jmax(0, initialPage);
-        pages.clear();
-        if (!file.existsAsFile()) {
-            statusText = "Chart missing. Use Find PDF to locate " + file.getFileName() + ".";
-            loadedPath.clear();
-            repaint();
-            return;
-        }
-        if (loadedPath == file.getFullPathName() && !pages.empty()) {
-            setPage(currentPage);
-            return;
-        }
-        loadedPath = file.getFullPathName();
-        statusText = "Rendering PDF chart...";
-        repaint();
-
-        auto cacheDir = FanfareConstants::getAppDirectory()
-            .getChildFile("pdf_cache")
-            .getChildFile(juce::String::toHexString(loadedPath.hashCode64()) + "_" +
-                          juce::String(file.getLastModificationTime().toMilliseconds()));
-        if (cacheDir.getChildFile("page_0.png").existsAsFile()) {
-            loadCachedPages(cacheDir);
-            return;
-        }
-
-        cacheDir.createDirectory();
-        juce::Component::SafePointer<PdfChartViewer> safeThis(this);
-        juce::String pdfPathCopy = loadedPath;
-        std::thread([safeThis, pdfPathCopy, cacheDir]() {
-            renderPdfToCache(juce::File(pdfPathCopy), cacheDir);
-            juce::MessageManager::callAsync([safeThis, pdfPathCopy, cacheDir]() {
-                if (safeThis == nullptr || safeThis->loadedPath != pdfPathCopy)
-                    return;
-                safeThis->loadCachedPages(cacheDir);
-            });
-        }).detach();
-    }
-
-    void clear() {
-        loadedPath.clear();
-        pages.clear();
-        currentPage = 0;
-        statusText.clear();
-        repaint();
-    }
-
-    void setPage(int p) {
-        if (pages.empty()) { currentPage = 0; repaint(); return; }
-        currentPage = juce::jlimit(0, (int)pages.size() - 1, p);
-        if (onPageChanged) onPageChanged(currentPage, (int)pages.size());
-        repaint();
-    }
-
-    void nextPage() { setPage(currentPage + 1); }
-    void prevPage() { setPage(currentPage - 1); }
-    int getCurrentPage() const { return currentPage; }
-    int getPageCount() const { return (int)pages.size(); }
+    void loadPdf(const juce::File&, int) {}
+    void clear() {}
+    void nextPage() {}
+    void prevPage() {}
+    int getCurrentPage() const { return 0; }
+    int getPageCount() const { return 0; }
 
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xff121216));
-        if (pages.empty()) {
-            g.setColour(ThemeManager::get(Theme::Role::textDim));
-            g.setFont(15.0f);
-            g.drawFittedText(statusText.isEmpty() ? "No PDF loaded" : statusText,
-                             getLocalBounds().reduced(20), juce::Justification::centred, 3);
-            return;
-        }
-        const auto& img = pages[(size_t)juce::jlimit(0, (int)pages.size() - 1, currentPage)];
-        if (img.isValid()) {
-            auto area = getLocalBounds().reduced(10).toFloat();
-            g.drawImage(img, area, juce::RectanglePlacement::centred);
-        }
+        g.fillAll(ThemeManager::get(Theme::Role::sunken));
+        g.setColour(ThemeManager::get(Theme::Role::textDim));
+        g.drawFittedText("PDF charts are unavailable on this platform.", getLocalBounds(),
+                         juce::Justification::centred, 2);
     }
-
-    void mouseUp(const juce::MouseEvent& e) override {
-        if (pages.size() <= 1) return;
-        if (e.x < getWidth() / 3) prevPage();
-        else if (e.x > (getWidth() * 2) / 3) nextPage();
-    }
-
-    bool keyPressed(const juce::KeyPress& key) override {
-        if (key == juce::KeyPress::rightKey || key == juce::KeyPress::pageDownKey || key == juce::KeyPress::spaceKey) {
-            nextPage(); return true;
-        }
-        if (key == juce::KeyPress::leftKey || key == juce::KeyPress::pageUpKey) {
-            prevPage(); return true;
-        }
-        return false;
-    }
-
-private:
-    void loadCachedPages(const juce::File& cacheDir) {
-        pages.clear();
-        for (int i = 0; i < 200; ++i) {
-            auto f = cacheDir.getChildFile("page_" + juce::String(i) + ".png");
-            if (!f.existsAsFile()) break;
-            auto img = juce::ImageFileFormat::loadFrom(f);
-            if (img.isValid()) pages.push_back(img);
-        }
-        if (pages.empty())
-            statusText = "Could not render PDF pages.";
-        setPage(currentPage);
-    }
-
-    static void renderPdfToCache(const juce::File& pdfFile, const juce::File& cacheDir) {
-        juce::String safePdf = pdfFile.getFullPathName().replace("'", "''");
-        juce::String safeOut = cacheDir.getFullPathName().replace("'", "''");
-#if JUCE_WINDOWS
-        juce::String ps =
-            "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
-            "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
-            "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
-            "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
-            "function Await($op, $t) { $asTask.MakeGenericMethod($t).Invoke($null, @($op)).GetAwaiter().GetResult() }; "
-            "[Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null; "
-            "[Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType=WindowsRuntime] | Out-Null; "
-            "[Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime] | Out-Null; "
-            "$sf = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('" + safePdf + "')) ([Windows.Storage.StorageFile]); "
-            "$doc = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($sf)) ([Windows.Data.Pdf.PdfDocument]); "
-            "$opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions; $opts.DestinationWidth = 1400; "
-            "for ($i = 0; $i -lt $doc.PageCount; $i++) { "
-            "$p = $doc.GetPage($i); "
-            "$ms = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream; "
-            "$null = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0].Invoke($null, @($p.RenderToStreamAsync($ms, $opts))).GetAwaiter().GetResult(); "
-            "$ms.Seek(0); $net = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($ms); "
-            "$fs = [System.IO.File]::Create('" + safeOut + "\\page_' + $i + '.png'); "
-            "$net.CopyTo($fs); $fs.Close(); $ms.Dispose(); $p.Dispose(); }";
-        juce::ChildProcess cp;
-        if (cp.start(juce::StringArray{ "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps }))
-            cp.waitForProcessToFinish(30000);
-#endif
-    }
-
-    juce::String loadedPath;
-    juce::String statusText;
-    std::vector<juce::Image> pages;
-    int currentPage = 0;
 };
 #endif
 
@@ -538,7 +409,7 @@ public:
         fontTypeBtn.setButtonText("MONO");
         Fanfare::setButtonRole(fontTypeBtn, Fanfare::ButtonRole::Standard);
         fontTypeBtn.onClick = [this] {
-#if JUCE_MAC
+#if JUCE_MAC || JUCE_WINDOWS
             if (pdfViewer.isVisible()) {
                 pdfViewer.fitPage();
                 return;
@@ -586,6 +457,7 @@ public:
             }
             pdfPageLabel.setText(total > 0 ? "Pg " + juce::String(cur + 1) + "/" + juce::String(total) : "PDF",
                                  juce::dontSendNotification);
+            updatePdfZoomAvailability(showingChart);
         };
         addChildComponent(pdfViewer);
 
@@ -752,7 +624,7 @@ public:
     }
 
     void zoomContent(bool zoomIn) {
-#if JUCE_MAC
+#if JUCE_MAC || JUCE_WINDOWS
         if (pdfViewer.isVisible()) {
             pdfViewer.zoomBy(zoomIn ? 1.25f : 0.8f);
             return;
@@ -830,23 +702,20 @@ public:
                                                    : "Attach a PDF chart to this song tab");
 
         const bool editing = !showPdf && !liveModeBtn.getToggleState();
-#if JUCE_MAC
+#if JUCE_MAC || JUCE_WINDOWS
         zoomOutBtn.setButtonText(showPdf ? "-" : "A-");
         zoomInBtn.setButtonText(showPdf ? "+" : "A+");
         zoomOutBtn.setTooltip(showPdf ? "Zoom out of the PDF chart" : "Decrease text size");
         zoomInBtn.setTooltip(showPdf ? "Zoom in on the PDF chart" : "Increase text size");
         fontTypeBtn.setButtonText(showPdf ? "Fit page" : engine.getNoteIsMonospace() ? "Mono" : "Sans");
         fontTypeBtn.setTooltip(showPdf ? "Fit the PDF page to the window" : "Toggle monospace text");
-        const bool loaded = !showPdf || pdfViewer.getPageCount() > 0;
-        zoomOutBtn.setEnabled(loaded);
-        zoomInBtn.setEnabled(loaded);
-        fontTypeBtn.setEnabled(loaded);
 #else
         zoomOutBtn.setVisible(!showPdf);
         zoomInBtn.setVisible(!showPdf);
         fontSizeLabel.setVisible(!showPdf);
         fontTypeBtn.setVisible(!showPdf);
 #endif
+        updatePdfZoomAvailability(showPdf);
         liveModeBtn.setVisible(!showPdf);
         importBtn.setVisible(editing);
         for (auto* button : { &btnBold, &btnBlue, &btnGreen, &btnYellow, &btnWhite, &btnRed, &btnChord })
@@ -862,12 +731,19 @@ public:
         resized();
     }
 
+    void updatePdfZoomAvailability(bool chartVisible) {
+        const bool enabled = !chartVisible || pdfViewer.getPageCount() > 0;
+        zoomOutBtn.setEnabled(enabled);
+        zoomInBtn.setEnabled(enabled);
+        fontTypeBtn.setEnabled(enabled);
+    }
+
     void attachPdfPrompt() {
         if (activeTab < 0 || activeTab >= (int)tabs.size())
             return;
 
         const int targetTab = activeTab;
-        const auto context = attachmentContext;
+        const auto context = ++attachmentContext;
         const auto path = tabs[targetTab].pdfPath;
         const auto currentFile = path.isNotEmpty() ? juce::File(path) : juce::File{};
         const bool relocating = path.isNotEmpty() && !currentFile.existsAsFile();
@@ -884,19 +760,29 @@ public:
                 auto f = fc.getResult();
                 if (!f.existsAsFile())
                     return;
-#if JUCE_MAC
-                if (!PdfChartViewer::canOpen(f)) {
-                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                        "Could not open chart", "Choose a readable PDF with no password.");
-                    return;
-                }
+                auto accept = [safeThis, targetTab, context, relocating, f](bool readable) {
+                    if (safeThis == nullptr || safeThis->attachmentContext != context
+                        || safeThis->activeTab != targetTab || targetTab >= (int)safeThis->tabs.size())
+                        return;
+                    if (!readable) {
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                            "Could not open chart", "Choose a readable PDF with no password.");
+                        return;
+                    }
+                    auto& tab = safeThis->tabs[targetTab];
+                    tab.pdfPath = f.getFullPathName();
+                    if (!relocating)
+                        tab.pdfPage = 0;
+                    safeThis->engine.setNotes(safeThis->tabs);
+                    safeThis->loadActiveTabContent();
+                };
+#if JUCE_WINDOWS
+                PdfChartViewer::validatePdf(f, std::move(accept));
+#elif JUCE_MAC
+                accept(PdfChartViewer::canOpen(f));
+#else
+                accept(true);
 #endif
-                auto& tab = safeThis->tabs[targetTab];
-                tab.pdfPath = f.getFullPathName();
-                if (!relocating)
-                    tab.pdfPage = 0;
-                safeThis->engine.setNotes(safeThis->tabs);
-                safeThis->loadActiveTabContent();
             });
     }
 
