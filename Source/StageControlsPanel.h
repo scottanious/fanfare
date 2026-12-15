@@ -1,0 +1,261 @@
+#pragma once
+
+#include "StageControlLearn.h"
+
+namespace Fanfare {
+
+class StageControlsPanel final : public juce::Component, private juce::ListBoxModel,
+                                 private juce::ChangeListener {
+public:
+    struct Callbacks {
+        std::function<int()> stripLimit;
+        std::function<juce::String(int)> stripName;
+        std::function<bool(StageControl, int)> available;
+        std::function<int(StageControl, int)> legacyMixerCC;
+        std::function<void(StageControl, int)> inheritLegacyMixer;
+        std::function<void(juce::Component&)> showLegacyMixer;
+    };
+
+    explicit StageControlsPanel(Callbacks c) : callbacks(std::move(c)) {
+        search.setTextToShowWhenEmpty("Search actions, MIDI numbers or device roles", juce::Colours::grey);
+        search.onTextChange = [this] { rebuild(); };
+        addAndMakeVisible(search);
+        addAndMakeVisible(list);
+        addAndMakeVisible(status);
+        status.setText("Select an action to learn or edit its assignment.", juce::dontSendNotification);
+        status.setMinimumHorizontalScale(0.75f);
+        scope.addItem("Stage Setup", 1);
+        scope.addItem("This song", 2);
+        scope.setSelectedId(1);
+        scope.onChange = [this] { updateButtons(); };
+        addAndMakeVisible(scope);
+        for (auto* button : {&learn, &clear, &disable, &legacy})
+            addAndMakeVisible(*button);
+        learn.onClick = [this] { beginLearn(); };
+        clear.onClick = [this] { editSelection(false); };
+        disable.onClick = [this] { editSelection(true); };
+        legacy.onClick = [this] { callbacks.showLegacyMixer(legacy); };
+        StageSetupManager::getInstance().addChangeListener(this);
+        rebuild();
+        setSize(790, 450);
+    }
+
+    ~StageControlsPanel() override {
+        MidiLearnBus::getInstance().disarmIfOwner(this);
+        StageSetupManager::getInstance().removeChangeListener(this);
+    }
+
+    void resized() override {
+        auto area = getLocalBounds().reduced(12);
+        search.setBounds(area.removeFromTop(30));
+        area.removeFromTop(8);
+        auto buttons = area.removeFromBottom(32);
+        scope.setBounds(buttons.removeFromLeft(135).reduced(2));
+        learn.setBounds(buttons.removeFromLeft(105).reduced(2));
+        clear.setBounds(buttons.removeFromLeft(135).reduced(2));
+        disable.setBounds(buttons.removeFromLeft(105).reduced(2));
+        legacy.setBounds(buttons.removeFromRight(170).reduced(2));
+        status.setBounds(area.removeFromBottom(28));
+        list.setBounds(area);
+    }
+
+private:
+    struct Row {
+        StageControl action;
+        int strip;
+        juce::String name;
+        juce::String details;
+        bool hasShared = false;
+        bool hasOverride = false;
+        bool available = true;
+    };
+
+    int getNumRows() override { return static_cast<int>(rows.size()); }
+
+    void paintListBoxItem(int number, juce::Graphics& g, int width, int height, bool selected) override {
+        if (!juce::isPositiveAndBelow(number, getNumRows()))
+            return;
+        const auto& row = rows[static_cast<size_t>(number)];
+        if (selected)
+            g.fillAll(findColour(juce::TextEditor::highlightColourId));
+        g.setColour(findColour(juce::Label::textColourId));
+        g.setFont(14.0f);
+        g.drawFittedText(row.name, 8, 0, width / 2 - 8, height, juce::Justification::centredLeft, 1);
+        if (!row.available)
+            g.setOpacity(0.65f);
+        g.drawFittedText(row.details, width / 2, 0, width / 2 - 8, height, juce::Justification::centredLeft, 1);
+    }
+
+    void selectedRowsChanged(int) override { updateButtons(); }
+
+    std::optional<Row> selected() const {
+        const int index = list.getSelectedRow();
+        if (!juce::isPositiveAndBelow(index, static_cast<int>(rows.size())))
+            return {};
+        return rows[static_cast<size_t>(index)];
+    }
+
+    static juce::String describe(const StageSetupProfile& setup, const StageControlBinding& binding) {
+        const auto role = std::find_if(setup.bindings.begin(), setup.bindings.end(), [&](const auto& candidate) {
+            return candidate.aliasName.equalsIgnoreCase(binding.role);
+        });
+        const bool unresolved = role == setup.bindings.end() || role->physicalDeviceName.isEmpty();
+        return binding.role + (unresolved ? " (unassigned)" : "")
+            + (binding.gesture == StageGesture::note ? " / Note " : " / CC ") + juce::String(binding.cc)
+            + (binding.channel == 0 ? " / any channel" : " / ch " + juce::String(binding.channel))
+            + (binding.follow ? " / Follow CC" : "");
+    }
+
+    void rebuild() {
+        const auto previous = selected();
+        rows.clear();
+        auto& manager = StageSetupManager::getInstance();
+        const auto setup = manager.getActiveSetup();
+        const auto song = manager.getSongControlOverrides();
+        const auto query = search.getText().trim();
+        int previousRow = -1;
+        for (const auto& action : stageActions) {
+            const int begin = action.needsStrip ? 1 : -1;
+            const int end = action.needsStrip ? callbacks.stripLimit() : 0;
+            for (int strip = begin; strip < end; ++strip) {
+                const auto matches = [&](const auto& binding) {
+                    return binding.action == action.action && binding.strip == strip;
+                };
+                const auto shared = std::find_if(setup.controls.begin(), setup.controls.end(), matches);
+                const auto local = std::find_if(song.begin(), song.end(), matches);
+                Row row{action.action, strip,
+                    juce::String(action.group) + " / " + action.label, {},
+                    shared != setup.controls.end(), local != song.end(), callbacks.available(action.action, strip)};
+                if (strip > 0)
+                    row.name += " / " + juce::String(strip) + " " + callbacks.stripName(strip);
+                const int legacy = callbacks.legacyMixerCC(action.action, strip);
+                if (row.hasOverride) {
+                    row.details = local->disabled ? "Disabled for this song" : "Song / " + describe(setup, *local);
+                } else if (legacy != -1) {
+                    row.hasOverride = true;
+                    row.details = legacy < 0 ? "Disabled for this song"
+                                             : "Song / legacy CC " + juce::String(legacy);
+                } else if (row.hasShared)
+                    row.details = "Setup / " + describe(setup, *shared);
+                else
+                    row.details = "No Stage Setup assignment";
+                if (!row.available)
+                    row.details += " / unavailable";
+                if (query.isNotEmpty() && !(row.name + " " + row.details).containsIgnoreCase(query))
+                    continue;
+                if (previous && previous->action == row.action && previous->strip == strip)
+                    previousRow = static_cast<int>(rows.size());
+                rows.push_back(std::move(row));
+            }
+        }
+        list.updateContent();
+        if (previousRow >= 0)
+            list.selectRow(previousRow);
+        else
+            list.deselectAllRows();
+        list.repaint();
+        updateButtons();
+    }
+
+    void updateButtons() {
+        const auto row = selected();
+        const bool song = scope.getSelectedId() == 2;
+        learn.setEnabled(row.has_value());
+        clear.setButtonText(song ? "Use Stage Setup" : "Clear assignment");
+        clear.setEnabled(row && (song ? row->hasOverride : row->hasShared));
+        disable.setEnabled(song && row.has_value());
+    }
+
+    void beginLearn() {
+        if (MidiLearnBus::getInstance().isArmedForOwner(this)) {
+            MidiLearnBus::getInstance().disarmIfOwner(this);
+            learn.setButtonText("Learn MIDI");
+            status.setText("MIDI Learn cancelled.", juce::dontSendNotification);
+            return;
+        }
+        const auto row = selected();
+        if (!row)
+            return;
+        auto& manager = StageSetupManager::getInstance();
+        const auto setup = manager.getActiveSetup();
+        const auto generation = manager.getSongControlGeneration();
+        const bool song = scope.getSelectedId() == 2;
+        const int count = static_cast<int>(setup.bindings.size());
+        if (std::none_of(setup.bindings.begin(), setup.bindings.end(), [](const auto& role) {
+            return role.physicalDeviceName.isNotEmpty();
+        })) {
+            status.setText("Assign a MIDI device to a role in Stage Setup first.", juce::dontSendNotification);
+            return;
+        }
+        juce::PopupMenu menu;
+        if (stageAction(row->action).allowsFollow) {
+            menu.addSubMenu("Press to toggle", stageControlSourceMenu(setup, 1));
+            menu.addSubMenu("Follow CC", stageControlSourceMenu(setup, 1 + count));
+        } else {
+            menu = stageControlSourceMenu(setup, 1);
+        }
+        juce::Component::SafePointer<StageControlsPanel> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&learn),
+            [safe, row = *row, setup, generation, song, count](int choice) {
+                if (safe == nullptr || choice <= 0)
+                    return;
+                const auto isCurrent = [generation, song] {
+                    return !song || StageSetupManager::getInstance().getSongControlGeneration() == generation;
+                };
+                if (!isCurrent())
+                    return;
+                safe->learn.setButtonText("Cancel Learn");
+                safe->status.setText("Move a fader or press the button or pad to assign it.",
+                                     juce::dontSendNotification);
+                learnStageControl(*safe.getComponent(), setup, (choice - 1) % count, row.action, row.strip,
+                    row.name, [safe, row, song](bool success) {
+                        if (safe == nullptr)
+                            return;
+                        if (success && song)
+                            safe->callbacks.inheritLegacyMixer(row.action, row.strip);
+                        safe->learn.setButtonText("Learn MIDI");
+                        safe->status.setText(success ? (song ? "Assigned. Save the song to keep this change."
+                                                            : "Assignment saved to Stage Setup.")
+                                                     : "Assignment could not be changed.",
+                                             juce::dontSendNotification);
+                        safe->rebuild();
+                    }, choice > count, song, isCurrent);
+            });
+    }
+
+    void editSelection(bool disabled) {
+        const auto row = selected();
+        if (!row)
+            return;
+        auto& manager = StageSetupManager::getInstance();
+        StageControlBinding binding;
+        binding.action = row->action;
+        binding.strip = row->strip;
+        binding.disabled = disabled;
+        const bool song = scope.getSelectedId() == 2;
+        const auto id = manager.getActiveSetupId();
+        const bool success = song ? manager.setSongControl(id, binding) : manager.setControl(id, binding);
+        if (success && song)
+            callbacks.inheritLegacyMixer(row->action, row->strip);
+        status.setText(success ? (song ? "Save the song to keep this change." : "Assignment cleared.")
+                               : "Assignment could not be changed.", juce::dontSendNotification);
+        rebuild();
+    }
+
+    void changeListenerCallback(juce::ChangeBroadcaster*) override {
+        if (!MidiLearnBus::getInstance().isArmedForOwner(this))
+            learn.setButtonText("Learn MIDI");
+        rebuild();
+    }
+
+    Callbacks callbacks;
+    std::vector<Row> rows;
+    juce::TextEditor search;
+    juce::ListBox list{"Stage Setup controls", this};
+    juce::Label status;
+    juce::ComboBox scope;
+    juce::TextButton learn{"Learn MIDI"}, clear{"Clear assignment"}, disable{"Disable here"},
+        legacy{"Fader profiles / import"};
+};
+
+} // namespace Fanfare

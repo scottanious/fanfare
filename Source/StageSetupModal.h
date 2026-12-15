@@ -376,7 +376,7 @@ public:
         midiHeader.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::iem));
         addAndMakeVisible(midiHeader);
 
-        midiHint.setText("Assign your input ports here. Use Mixer Controls to share faders and mutes across songs.",
+        midiHint.setText("Assign your input ports here. Use Controls to map faders, buttons and pads across songs.",
                          juce::dontSendNotification);
         midiHint.setFont(juce::FontOptions(11.0f));
         midiHint.setColour(juce::Label::textColourId, ThemeManager::get(Theme::Role::textDim));
@@ -463,8 +463,8 @@ public:
         helpGuideBtn.onClick = [this] { showHowItWorksDialog(); };
         addAndMakeVisible(helpGuideBtn);
 
-        mixerControlsBtn.setButtonText("Mixer Controls...");
-        mixerControlsBtn.setTooltip("Learn shared faders and mutes, or import them from the current song.");
+        mixerControlsBtn.setButtonText("Controls...");
+        mixerControlsBtn.setTooltip("Find and learn shared mappings and per-song exceptions.");
         mixerControlsBtn.onClick = [this] {
             auto& learn = MidiLearnBus::getInstance();
             if (learn.isArmedForOwner(&mixerControlsBtn))
@@ -644,7 +644,7 @@ private:
 
     void timerCallback() override {
         const bool learningMixer = MidiLearnBus::getInstance().isArmedForOwner(&mixerControlsBtn);
-        mixerControlsBtn.setButtonText(learningMixer ? "Cancel Mixer Learn" : "Mixer Controls...");
+        mixerControlsBtn.setButtonText(learningMixer ? "Cancel Learn" : "Controls...");
         if (learningMixer) {
             monitorLbl.setText("Move a fader or button on the input port you selected.",
                                juce::dontSendNotification);

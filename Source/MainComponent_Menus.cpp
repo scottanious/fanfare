@@ -16,6 +16,7 @@
 #include "OnLoadMidiModal.h"
 #include "CCMappingComponent.h"
 #include "StageControlLearn.h"
+#include "StageControlsPanel.h"
 #include "ControllerProfile.h"
 #include <map>
 #include "FanfareLogoData.h"
@@ -2798,7 +2799,48 @@ void MainComponent::showStageSetupsDialog() {
     applyStageSetup(setup);
   };
 
-  cbs.showMixerControls = [this](juce::Component& anchor) { showStageMixerControls(anchor); };
+  cbs.showMixerControls = [this](juce::Component& anchor) {
+    juce::Component::SafePointer<MainComponent> safe(this);
+    Fanfare::StageControlsPanel::Callbacks controls;
+    controls.stripLimit = [safe] { return safe == nullptr ? 1 : safe->engine.getActiveSlotLimit(); };
+    controls.stripName = [safe](int strip) {
+      return safe == nullptr ? juce::String{} : safe->engine.getSlot(strip)->getName();
+    };
+    controls.available = [safe](Fanfare::StageControl action, int strip) {
+      if (safe == nullptr)
+        return false;
+      return action != Fanfare::StageControl::backingPlayPause
+          || safe->engine.getSlot(strip)->getMp3Player().hasBackingTrackForMidi();
+    };
+    controls.legacyMixerCC = [safe](Fanfare::StageControl action, int strip) {
+      using Fanfare::StageControl;
+      if (safe == nullptr || strip < 0)
+        return RackSlot::kInheritMixerCc;
+      const auto& slot = *safe->engine.getSlot(strip);
+      if (action == StageControl::foh)
+        return slot.getFohCC();
+      if (action == StageControl::iem)
+        return slot.getIemCC();
+      if (action == StageControl::mute)
+        return slot.getMuteCC();
+      return RackSlot::kInheritMixerCc;
+    };
+    controls.inheritLegacyMixer = [safe](Fanfare::StageControl action, int strip) {
+      if (safe != nullptr)
+        safe->engine.inheritStageMixerControl(action, strip);
+    };
+    controls.showLegacyMixer = [safe](juce::Component& button) {
+      if (safe != nullptr)
+        safe->showStageMixerControls(button);
+    };
+    juce::DialogWindow::LaunchOptions window;
+    window.dialogTitle = "Stage Setup Controls";
+    window.content.setOwned(new Fanfare::StageControlsPanel(std::move(controls)));
+    window.componentToCentreAround = &anchor;
+    window.useNativeTitleBar = true;
+    window.resizable = true;
+    window.launchAsync();
+  };
 
   Fanfare::showStageSetupsWindow(std::move(cbs));
 }

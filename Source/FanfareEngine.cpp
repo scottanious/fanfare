@@ -1458,6 +1458,10 @@ void FanfareEngine::applyStageRoomEffects(const juce::var& room) {
         *rig, {getSongClickBpm(), iemClick.getBeatsPerBar()});
     rig->setProperty("freshBuild", currentRigFreshBuild.load());
 
+    const auto controls = Fanfare::StageSetupManager::getInstance().exportSongControls();
+    if (controls.size() > 0)
+      rig->setProperty("stageControlOverrides", controls);
+
     const auto masterEffects = songMasterEffects.isObject() ? songMasterEffects : captureMasterEffects();
     for (const auto* bus : {"fohFx", "iemFx"})
       rig->setProperty(bus, masterEffects.getProperty(bus, juce::Array<juce::var>{}));
@@ -1851,6 +1855,8 @@ void FanfareEngine::applyRig(const juce::var &song)
     Fanfare::LinkedStripProcessing::prepareSong(rig);
     if (!rig.isObject())
       return;
+
+    Fanfare::StageSetupManager::getInstance().loadSongControls(rig.getProperty("stageControlOverrides", {}));
 
     struct ReapFlushOnExit {
       FanfareEngine &eng;
@@ -2543,6 +2549,13 @@ Fanfare::Song FanfareEngine::getSongRepresentation(const juce::String& songName 
     song.defaultMidiChannel = defaultMidiChannel.load();
     song.click = {getSongClickBpm(), iemClick.getBeatsPerBar()};
     song.freshBuild = currentRigFreshBuild.load();
+
+    const auto controls = Fanfare::StageSetupManager::getInstance().exportSongControls();
+    if (controls.size() > 0) {
+      auto* extra = new juce::DynamicObject();
+      extra->setProperty("stageControlOverrides", controls);
+      song.extra = juce::var(extra);
+    }
 
     const auto masterEffects = songMasterEffects.isObject() ? songMasterEffects : captureMasterEffects();
     Fanfare::Song effectState;

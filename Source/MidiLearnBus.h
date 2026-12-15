@@ -26,6 +26,7 @@ public:
         // channel. Stops a CC from another controller/zone binding by accident.
         int channelFilter = -1;
         juce::String deviceFilter;
+        std::function<void(int note, int channel)> onStageNote;
 
         // Optional per-target callback (alternative to Component-owner pattern)
         std::function<void(int cc)> onBind;
@@ -66,6 +67,21 @@ public:
         currentOwner = nullptr;
         legacyCallback = std::move(cb);
         isArmedFlag.store(true);
+    }
+
+    bool handleStageNote(int note, int channel, const juce::String& device) {
+        if (!isArmedFlag.load())
+            return false;
+        juce::SpinLock::ScopedLockType lock(learnLock);
+        if (!isArmedFlag.load() || !currentTarget.onStageNote
+            || !currentTarget.deviceFilter.equalsIgnoreCase(device))
+            return false;
+        auto callback = std::move(currentTarget.onStageNote);
+        disarmInternal();
+        juce::MessageManager::callAsync([callback = std::move(callback), note, channel] {
+            callback(note, channel);
+        });
+        return true;
     }
 
     void disarm() {
