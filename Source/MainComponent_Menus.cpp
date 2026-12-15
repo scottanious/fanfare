@@ -2807,6 +2807,7 @@ void MainComponent::showStageSetupsDialog() {
       return safe == nullptr ? std::vector<Fanfare::StageControlsPanel::InventoryEntry>{}
                              : Fanfare::collectMidiLearnInventory(safe->engine);
     };
+    controls.appMapping = Fanfare::stageCommandAppMapping;
     controls.stripLimit = [safe] { return safe == nullptr ? 1 : safe->engine.getActiveSlotLimit(); };
     controls.stripName = [safe](int strip) {
       return safe == nullptr ? juce::String{} : safe->engine.getSlot(strip)->getName();

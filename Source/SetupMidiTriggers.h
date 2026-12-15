@@ -162,6 +162,16 @@ public:
         return t;
     }
     
+    int getLibraryTriggerCount() const {
+        juce::SpinLock::ScopedLockType sl(triggerLock);
+        int count = 0;
+        for (auto it = triggers.begin(); it != triggers.end(); ++it)
+            if (it.getValue().number >= 0
+                && (it.getKey().endsWithIgnoreCase(".json") || it.getKey().endsWithIgnoreCase(".orsong")))
+                ++count;
+        return count;
+    }
+
     juce::String findSetupForTrigger(bool isPC, int number, int channel) const {
         juce::SpinLock::ScopedLockType sl(triggerLock);
         for (auto it = triggers.begin(); it != triggers.end(); ++it) {
