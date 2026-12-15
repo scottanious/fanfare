@@ -156,6 +156,7 @@ MainComponent::MainComponent() {
   Fanfare::FanfareSplashScreen::reportProgress(
       0.32f, "Opening audio & MIDI devices...");
   loadAudioSettings();
+  refreshStageOutputRouting();
 
   // Apply look and feel
   setLookAndFeel(&boutiqueLookAndFeel);
@@ -285,6 +286,8 @@ void MainComponent::onStartupSplashFinished() {
   // modal (or first-run onboarding) never overlaps the splash screen.
   const auto quarantinedOnStartup = engine.consumeStartupQuarantinedPlugins();
   const bool reopened = reopenLastSongOnStartup();
+  if (!reopened)
+    refreshStageRoomEffects();
   if (!quarantinedOnStartup.empty()) {
     juce::String names;
     for (const auto &rec : quarantinedOnStartup) {
@@ -1811,6 +1814,7 @@ void MainComponent::resetAudioDevice() {
 
 void MainComponent::changeListenerCallback(juce::ChangeBroadcaster *source) {
   if (source == &deviceManager) {
+    refreshStageOutputRouting();
     const juce::int64 nowMs = (juce::int64)juce::Time::getMillisecondCounter();
     if (isSyncingMidiInputs || isRecoveringAudioDevice)
       return;
@@ -1843,6 +1847,7 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster *source) {
       webServer->notifySetlistChanged();
   } else if (source == &Fanfare::StageSetupManager::getInstance()) {
     refreshSlotMidiDeviceRouting();
+    refreshStageOutputRouting();
   }
 }
 
@@ -1890,6 +1895,11 @@ void MainComponent::refreshSlotMidiDeviceRouting() {
     }
   }
 
+  juce::StringArray enabledNames;
+  for (int d = 0; d < devCount; ++d)
+    if (activeMidiInputIds.contains(idsCopy[(size_t)d]))
+      enabledNames.add(namesCopy[(size_t)d]);
+
   for (int i = 0; i < engine.getNumSlots(); ++i) {
     auto *slot = engine.getSlot(i);
     if (!slot)
@@ -1900,28 +1910,19 @@ void MainComponent::refreshSlotMidiDeviceRouting() {
       continue;
     }
     uint32_t mask = 0u;
-    bool hasUnresolvedAlias = false;
+    bool wantsLegacyFallback = false;
     const auto &stageMgr = Fanfare::StageSetupManager::getInstance();
     for (const auto &want : devs) {
-      if (stageMgr.isUnresolvedAlias(want)) {
-        hasUnresolvedAlias = true;
+      const auto route = stageMgr.resolveInputRoute(want, enabledNames);
+      wantsLegacyFallback |= route.legacyAllInputs;
+      if (route.device.isEmpty())
         continue;
-      }
-      const auto resolvedNames = stageMgr.resolveDeviceName(want);
-      for (const auto &physWant : resolvedNames) {
-        for (int d = 0; d < devCount; ++d) {
-          if (!activeMidiInputIds.contains(idsCopy[(size_t)d]))
-            continue;
-          if (namesCopy[(size_t)d].equalsIgnoreCase(physWant)) {
-            mask |= (1u << d);
-          }
-        }
-      }
+      for (int d = 0; d < devCount; ++d)
+        if (activeMidiInputIds.contains(idsCopy[(size_t)d])
+            && namesCopy[(size_t)d].equalsIgnoreCase(route.device))
+          mask |= 1u << d;
     }
-    // Fail-safe for live performance: if a strip targets an unassigned/missing
-    // Stage Setup role and nothing else resolved, fall back to All MIDI Inputs
-    // rather than silently killing the strip on stage.
-    if (mask == 0u && hasUnresolvedAlias)
+    if (mask == 0u && wantsLegacyFallback)
       mask = RackSlot::kAllMidiDevicesMask;
     slot->setMidiInputDeviceMask(mask);
   }
@@ -2708,6 +2709,8 @@ void MainComponent::syncClickButton() {
 }
 
 void MainComponent::timerCallback() {
+  if (roomEffectsRefreshPending)
+    refreshStageRoomEffects();
 #ifdef _WIN32
   if (const int mmcssCode =
           rtMmcssStatus.exchange(0, std::memory_order_relaxed)) {

@@ -30,6 +30,7 @@
 #include "FanfareConstants.h"
 #include "PluginBuildGate.h"
 #include "SetupMidiTriggers.h"
+#include "StageRoomEffects.h"
 #include "StripState.h"
 #include "LushReverb.h"
 #include "PedalboardProcessor.h"
@@ -3582,7 +3583,214 @@ void runSoundFontSlotTests(CheckFn&& check) {
         check(sm.isUnresolvedAlias("@Missing Role") && !sm.isUnresolvedAlias("Legacy Raw Board"),
               "StageSetups: unresolved aliases are flagged while raw physical names pass through");
 
+        using Fanfare::StageControl;
+        using Fanfare::StageControlEdge;
+        check(sm.setControl("s-1board", {StageControl::mute, 1, "Control Surface", 32, 2}),
+              "Stage mixer bindings are saved against a setup role");
+        check(!sm.setControl("s-1board", {StageControl::foh, 1, "Control Surface", 32, 2}),
+              "Stage mixer rejects an already bound physical control");
+        int presses = 0, releases = 0;
+        const auto dispatch = [&](const juce::String& device, int channel, int value) {
+            return sm.dispatchControl(device, channel, 32, value,
+                [&](const auto& binding, int, StageControlEdge edge) {
+                    if (binding.action != StageControl::mute || binding.strip != 1)
+                        return false;
+                    presses += edge == StageControlEdge::press;
+                    releases += edge == StageControlEdge::release;
+                    return true;
+                });
+        };
+        check(!dispatch("Yamaha CK88", 2, 127) && !dispatch("M-VAVE SMC-Mixer", 1, 127)
+                  && dispatch("M-VAVE SMC-Mixer", 2, 65) && dispatch("M-VAVE SMC-Mixer", 2, 127)
+                  && dispatch("M-VAVE SMC-Mixer", 2, 55) && dispatch("M-VAVE SMC-Mixer", 2, 0)
+                  && dispatch("M-VAVE SMC-Mixer", 2, 127) && presses == 2 && releases == 1,
+              "Stage mixer matches the physical source and channel and toggles once per press");
+        const auto updated = sm.toJsonVar();
+        check(sm.fromJsonVar(updated) && sm.getControl(StageControl::mute, 1).has_value(),
+              "Stage bindings survive profile export and import");
+        sm.setActiveSetupById("s-2board");
+        check(!sm.getControl(StageControl::mute, 1)
+                  && !dispatch("M-VAVE SMC-Mixer", 2, 127),
+              "Switching Stage Setups also switches the active control bindings");
+
+        sm.setActiveSetupById("s-1board");
+        auto missingSetup = sm.getActiveSetup();
+        for (auto& binding : missingSetup.bindings) {
+            if (binding.aliasName == "Upper Keys") {
+                binding.physicalDeviceName = "Unplugged Upper Board";
+                binding.missing = Fanfare::MissingMidiRole::mainKeys;
+            }
+        }
+        missingSetup.audio.clickOnMain = false;
+        sm.updateSetup(missingSetup);
+        const juce::StringArray enabled{"Yamaha CK88", "M-VAVE SMC-Mixer"};
+        const auto fallback = sm.resolveInputRoute("@Upper Keys", enabled);
+        check(fallback.device == "Yamaha CK88" && !fallback.legacyAllInputs,
+              "Missing Upper Keys can follow Main Keys without accepting the control surface");
+        auto reconnected = enabled;
+        reconnected.add("Unplugged Upper Board");
+        check(sm.resolveInputRoute("@Upper Keys", reconnected).device == "Unplugged Upper Board",
+              "The assigned keyboard takes precedence when it reconnects");
+        for (auto& binding : missingSetup.bindings)
+            if (binding.aliasName == "Upper Keys")
+                binding.missing = Fanfare::MissingMidiRole::unassigned;
+        sm.updateSetup(missingSetup);
+        check(sm.fromJsonVar(sm.toJsonVar()) && !sm.getActiveSetup().audio.clickOnMain
+                  && sm.resolveInputRoute("@Upper Keys", enabled).device.isEmpty()
+                  && !sm.resolveInputRoute("@Upper Keys", enabled).legacyAllInputs,
+              "The explicit silent role and IEM-only Click survive profile serialization");
+        check(sm.resolveInputRoute("@Missing Legacy Role", enabled).legacyAllInputs,
+              "Old unspecified roles retain their compatibility fallback");
+
         sm.fromJsonVar(savedBackup);
+    }
+
+    {
+        FanfareEngine eng;
+        eng.setStageOutputRouting(true, 0, 2, false);
+        eng.applyRig(juce::JSON::parse(R"({"fohOutputOffset":4,"iemOutputOffset":0,"channels":[]})"));
+        check(eng.getFohOutputOffset() == 0 && eng.getIemOutputOffset() == 2,
+              "Song changes preserve verified Stage Setup output pairs");
+        eng.setStageOutputRouting(false, 0, 2, false);
+        check(eng.getFohOutputOffset() == 4 && eng.getIemOutputOffset() == 0,
+              "The song's legacy pairs remain available without a hardware setup override");
+
+        // A fresh engine isolates the output routing from the post-load mute
+        // used to drain plug-in tails when changing a song.
+        FanfareEngine renderEngine;
+        constexpr int frames = 512;
+        renderEngine.prepareToPlay(frames, 48000.0);
+        juce::AudioBuffer<float> output(4, frames);
+        auto* channels = output.getArrayOfWritePointers();
+        float peaks[4]{};
+        const auto render = [&](int available) {
+            std::fill(std::begin(peaks), std::end(peaks), 0.0f);
+            renderEngine.getClickTrack().setEnabled(false);
+            renderEngine.getClickTrack().setEnabled(true);
+            juce::MidiBuffer midi;
+            for (int i = 0; i < 6; ++i) {
+                renderEngine.processAudio(nullptr, 0, channels, available, frames, midi);
+                for (int j = 0; j < available; ++j)
+                    peaks[j] = juce::jmax(peaks[j], output.getMagnitude(j, 0, frames));
+            }
+        };
+        renderEngine.setStageOutputRouting(true, 0, 2, false);
+        render(4);
+        check(peaks[0] < 1.0e-5f && peaks[2] > 1.0e-3f,
+              "An isolated Click renders to dedicated IEM, with no signal on FOH");
+        renderEngine.setStageOutputRouting(true, 0, 0, false);
+        render(2);
+        check(peaks[0] < 1.0e-5f, "A mistakenly shared IEM pair cannot leak Click to FOH");
+        renderEngine.setStageOutputRouting(true, 0, 0, true);
+        render(2);
+        check(peaks[0] > 1.0e-3f, "Explicit headphone practice shares Click on the main output");
+    }
+
+    {
+        using Fanfare::LinkedStripProcessing;
+        auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getNonexistentChildFile("fanfare-shared-strip", "");
+        folder.createDirectory();
+        const auto preset = folder.getChildFile("Shared Piano.orstrip");
+        const auto writePreset = [&](int comp, int gate) {
+            auto value = juce::JSON::parse(R"({"strip":{"eqEnabled":true}})");
+            auto strip = value.getProperty("strip", {});
+            strip.getDynamicObject()->setProperty("compAmount", comp);
+            strip.getDynamicObject()->setProperty("gateThreshold", gate);
+            return preset.replaceWithText(juce::JSON::toString(value));
+        };
+        check(writePreset(5, -40), "Shared strip fixture writes successfully");
+        FanfareEngine first;
+        auto* piano = first.getSlot(1);
+        piano->setName("Song Piano");
+        check(piano->linkedProcessing.link(preset, piano->getStrip()),
+              "A song can link its processing to a strip preset");
+        piano->getStrip().compAmount.store(9.0f);
+        const auto song = first.exportRigToJson();
+        check(writePreset(7, -25), "A shared strip preset can be updated independently");
+        FanfareEngine second;
+        second.importRigFromJson(song);
+        auto* reopened = second.getSlot(1);
+        check(reopened->getStrip().compAmount.load() == 9.0f
+                  && reopened->getStrip().gateThreshold.load() == -25.0f
+                  && reopened->getName() == "Song Piano",
+              "A saved song applies only its overrides over the updated preset");
+        check(reopened->linkedProcessing.reload(reopened->getStrip(), true)
+                  && reopened->getStrip().compAmount.load() == 7.0f,
+              "Reset overrides restores the current shared processing");
+        if (preset.deleteFile()) {
+            FanfareEngine offline;
+            offline.importRigFromJson(song);
+            check(offline.getSlot(1)->getStrip().compAmount.load() == 9.0f
+                      && offline.getSlot(1)->getStrip().gateThreshold.load() == -40.0f,
+                  "Missing linked files use the song's last saved processing");
+        }
+        folder.deleteRecursively();
+    }
+
+    {
+        using Link = Fanfare::LinkedStripProcessing;
+        const auto preset = juce::JSON::parse(R"({
+            "strip": {},
+            "chain": [{"path":"AudioUnit:Effects/aufx,dely,appl","state":"shared-new"}, null,
+                      {"path":"AudioUnit:Effects/aufx,dely,appl","state":"added"}]
+        })");
+        const auto oldChain = juce::JSON::parse(R"([
+            {"path":"AudioUnit:Effects/aufx,dely,appl","state":"saved-old","enabled":false},
+            {"path":"AudioUnit:Synths/aumu,test,appl","state":"instrument"}
+        ])");
+        const auto noOverrides = juce::JSON::parse(R"({"path":"Shared.orstrip","audioUnitOverrides":[]})");
+        const auto stateAt = [](const auto& chain, int i) {
+            return Link::entryAt(chain, i).getProperty("state", "").toString();
+        };
+        auto resolved = Link::resolveAudioUnits(noOverrides, oldChain, preset);
+        check(stateAt(resolved.chain, 0) == "shared-new"
+                  && !(bool)Link::entryAt(resolved.chain, 0).getProperty("enabled", true)
+                  && stateAt(resolved.chain, 1) == "instrument"
+                  && stateAt(resolved.chain, 2) == "added",
+              "Linked AU state follows the preset while song routing and instruments stay local");
+
+        const auto legacy = juce::JSON::parse(R"({"path":"Shared.orstrip"})");
+        auto migrated = Link::resolveAudioUnits(legacy, oldChain, preset);
+        check(migrated.overrides.contains(0) && stateAt(migrated.chain, 0) == "saved-old",
+              "An older linked song keeps its independent AU state when it differs from the preset");
+        const auto missing = Link::resolveAudioUnits(noOverrides, oldChain, {});
+        check(stateAt(missing.chain, 0) == "saved-old", "Missing presets keep the song's saved AU state");
+
+        Link link;
+        Fanfare::ChannelStripSettings strip;
+        link.restore(noOverrides, strip, preset);
+        link.setAudioUnitBaseline(resolved, preset);
+        auto edited = resolved.chain.clone();
+        edited[0].getDynamicObject()->setProperty("state", "song-edit");
+        edited[2] = juce::var{};
+        const auto saved = link.save(strip, edited);
+        const auto restored = Link::resolveAudioUnits(saved, edited, preset);
+        check(restored.overrides.contains(0) && restored.overrides.contains(2)
+                  && stateAt(restored.chain, 0) == "song-edit" && !Link::entryAt(restored.chain, 2).isObject(),
+              "A linked song can override an AU setting or remove a shared AU socket");
+    }
+
+    {
+        auto& stage = Fanfare::StageSetupManager::getInstance();
+        const auto previous = stage.toJsonVar();
+        const auto data = juce::JSON::parse(R"({"activeSetupId":"fx","setups":[{"id":"fx",
+            "name":"Test Room","roomEffects":{"fohFx":[],"iemFx":[]}}]})");
+        check(stage.fromJsonVar(data) && stage.getActiveSetup().roomEffects.isObject(),
+              "Stage setups restore explicitly empty room effect chains");
+        auto song = juce::JSON::parse(R"({"channels":[],"fohFx":[{"path":"old-room-effect"}]})");
+        Fanfare::prepareRoomEffects(song);
+        const auto effective = song.getProperty("fohFx", {});
+        auto original = song.getProperty("_songMasterEffects", {}).getProperty("fohFx", {});
+        check(effective.isArray() && effective.size() == 0 && original.size() == 1,
+              "Stage room effects replace the live chain while retaining the song chain");
+        FanfareEngine engine;
+        engine.applyRig(song);
+        const auto saved = juce::JSON::parse(engine.exportRigToJson());
+        check(saved.getProperty("fohFx", {}).size() == 1
+                  && !saved.hasProperty("_songMasterEffects"),
+              "Saving a song preserves its own effects and omits runtime room state");
+        stage.fromJsonVar(previous);
     }
 
     // Full HarmParams round-trip (all new fields) + Exact Legacy Africa Part 2 & C Split presets

@@ -3,6 +3,7 @@
 #include "BoutiqueLookAndFeel.h"
 #include "ButtonRoles.h"
 #include "ControllerProfile.h"
+#include "StageControlLearn.h"
 #include "HelpLauncher.h"
 #include "MidiLearnBus.h"
 #include "RackSlot.h"
@@ -113,50 +114,55 @@ public:
     addAndMakeVisible(closeBtn);
     fohLabel.setText("FOH CC:", juce::dontSendNotification);
     addAndMakeVisible(fohCCEditor);
-    fohCCEditor.setText(formatOptionalCC(slot.getFohCC()),
+    fohCCEditor.setText(formatMixerCC(slot.getFohCC()),
                         juce::dontSendNotification);
-    fohCCEditor.setInputRestrictions(3, "0123456789");
+    fohCCEditor.setInputRestrictions(3, "0123456789OfFf");
+    fohCCEditor.setTextToShowWhenEmpty("Setup", ThemeManager::get(Theme::Role::textDim));
+    fohLearnBtn.addMouseListener(this, false);
     fohCCEditor.onTextChange = [this] {
-      slot.setFohCC(parseOptionalCC(fohCCEditor));
+      slot.setFohCC(parseMixerCC(fohCCEditor));
     };
     addAndMakeVisible(fohLearnBtn);
     fohLearnBtn.setButtonText("L");
     fohLearnBtn.setClickingTogglesState(false);
     Fanfare::setButtonRole(fohLearnBtn, Fanfare::ButtonRole::Primary);
-    fohLearnBtn.setTooltip("Learn FOH fader CC");
+    fohLearnBtn.setTooltip("Click to learn for this song. Right-click for Stage Setup, inherit, or disable.");
     fohLearnBtn.onClick = [this] { armFaderLearn(true); };
 
     addAndMakeVisible(iemLabel);
     iemLabel.setText("IEM CC:", juce::dontSendNotification);
     addAndMakeVisible(iemCCEditor);
-    iemCCEditor.setText(formatOptionalCC(slot.getIemCC()),
+    iemCCEditor.setText(formatMixerCC(slot.getIemCC()),
                         juce::dontSendNotification);
-    iemCCEditor.setInputRestrictions(3, "0123456789");
+    iemCCEditor.setInputRestrictions(3, "0123456789OfFf");
+    iemCCEditor.setTextToShowWhenEmpty("Setup", ThemeManager::get(Theme::Role::textDim));
+    iemLearnBtn.addMouseListener(this, false);
     iemCCEditor.onTextChange = [this] {
-      slot.setIemCC(parseOptionalCC(iemCCEditor));
+      slot.setIemCC(parseMixerCC(iemCCEditor));
     };
     addAndMakeVisible(iemLearnBtn);
     iemLearnBtn.setButtonText("L");
     iemLearnBtn.setClickingTogglesState(false);
     Fanfare::setButtonRole(iemLearnBtn, Fanfare::ButtonRole::Primary);
-    iemLearnBtn.setTooltip("Learn IEM fader CC");
+    iemLearnBtn.setTooltip("Click to learn for this song. Right-click for Stage Setup, inherit, or disable.");
     iemLearnBtn.onClick = [this] { armFaderLearn(false); };
 
     addAndMakeVisible(muteLabel);
     muteLabel.setText("Mute:", juce::dontSendNotification);
     muteLabel.setTooltip("Mute toggle CC: press = mute, press again = unmute");
     addAndMakeVisible(muteCCEditor);
-    muteCCEditor.setText(formatOptionalCC(slot.getMuteCC()),
+    muteCCEditor.setText(formatMixerCC(slot.getMuteCC()),
                          juce::dontSendNotification);
-    muteCCEditor.setInputRestrictions(3, "0123456789");
+    muteCCEditor.setInputRestrictions(3, "0123456789OfFf");
+    muteCCEditor.setTextToShowWhenEmpty("Setup", ThemeManager::get(Theme::Role::textDim));
+    muteLearnBtn.addMouseListener(this, false);
     muteCCEditor.onTextChange = [this] {
-      slot.setMuteCC(parseOptionalCC(muteCCEditor));
+      slot.setMuteCC(parseMixerCC(muteCCEditor));
     };
     addAndMakeVisible(muteLearnBtn);
     muteLearnBtn.setButtonText("L");
     Fanfare::setButtonRole(muteLearnBtn, Fanfare::ButtonRole::Danger);
-    muteLearnBtn.setTooltip(
-        "Learn mute toggle CC (press = mute, press again = unmute)");
+    muteLearnBtn.setTooltip("Click to learn for this song. Right-click for Stage Setup, inherit, or disable.");
     muteLearnBtn.onClick = [this] { armMuteLearn(); };
 
     // --- Instrument swap row ---
@@ -546,7 +552,82 @@ public:
       applyControllerProfile();
   }
 
+  static juce::String formatMixerCC(int cc) {
+    return cc == RackSlot::kDisableMixerCc ? "Off" : formatOptionalCC(cc);
+  }
+
+  static int parseMixerCC(const juce::TextEditor& editor) {
+    const auto text = editor.getText().trim();
+    if (text.equalsIgnoreCase("off"))
+      return RackSlot::kDisableMixerCc;
+    return text.isNotEmpty() && text.containsOnly("0123456789")
+        ? parseOptionalCC(editor) : RackSlot::kInheritMixerCc;
+  }
+
+  void setSongMixerCC(Fanfare::StageControl action, int cc) {
+    using Fanfare::StageControl;
+    if (action == StageControl::foh)
+      slot.setFohCC(cc);
+    else if (action == StageControl::iem)
+      slot.setIemCC(cc);
+    else if (action == StageControl::mute)
+      slot.setMuteCC(cc);
+    fohCCEditor.setText(formatMixerCC(slot.getFohCC()), juce::dontSendNotification);
+    iemCCEditor.setText(formatMixerCC(slot.getIemCC()), juce::dontSendNotification);
+    muteCCEditor.setText(formatMixerCC(slot.getMuteCC()), juce::dontSendNotification);
+  }
+
+  void showMixerScope(Fanfare::StageControl action, juce::Component& anchor) {
+    auto& manager = Fanfare::StageSetupManager::getInstance();
+    const auto setup = manager.getActiveSetup();
+    const int position = slot.getMixerPosition();
+    const auto shared = manager.getControl(action, position);
+    juce::PopupMenu menu;
+    if (shared)
+      menu.addSectionHeader(setup.name + " / " + shared->role + " / CC" + juce::String(shared->cc));
+    menu.addItem(1, "Use Stage Setup Binding");
+    menu.addItem(2, "Disable for This Song");
+    menu.addSeparator();
+    if (position >= 0)
+      menu.addSubMenu("Learn for " + setup.name, Fanfare::stageControlSourceMenu(setup, 100));
+    menu.addItem(3, "Clear Stage Setup Binding", shared.has_value());
+    juce::Component::SafePointer<CCMappingComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+        [safe, action, setup, position](int result) {
+          if (safe == nullptr || result == 0)
+            return;
+          if (result == 1)
+            safe->setSongMixerCC(action, RackSlot::kInheritMixerCc);
+          else if (result == 2)
+            safe->setSongMixerCC(action, RackSlot::kDisableMixerCc);
+          else if (result == 3)
+            Fanfare::StageSetupManager::getInstance().setControl(setup.id, {action, position, {}, -1, 0});
+          else if (result >= 100) {
+            safe->statusLabel.setText("Move a control on " + setup.bindings[(size_t)(result - 100)].aliasName
+                                          + " to learn it for " + setup.name + ".",
+                                      juce::dontSendNotification);
+            Fanfare::learnStageControl(*safe.getComponent(), setup, result - 100, action, position, safe->slot.getName(),
+                [safe, action](bool saved) {
+                  if (safe != nullptr && saved) {
+                    safe->setSongMixerCC(action, RackSlot::kInheritMixerCc);
+                    safe->statusLabel.setText("Using the Stage Setup binding. Save this song to keep that choice.",
+                                              juce::dontSendNotification);
+                  }
+                });
+          }
+        });
+  }
+
   void mouseDown(const juce::MouseEvent &e) override {
+    using Fanfare::StageControl;
+    if (e.mods.isPopupMenu()) {
+      if (e.eventComponent == &fohLearnBtn)
+        return showMixerScope(StageControl::foh, fohLearnBtn);
+      if (e.eventComponent == &iemLearnBtn)
+        return showMixerScope(StageControl::iem, iemLearnBtn);
+      if (e.eventComponent == &muteLearnBtn)
+        return showMixerScope(StageControl::mute, muteLearnBtn);
+    }
     if (e.eventComponent == &ck88PresetBtn && e.mods.isPopupMenu()) {
       Fanfare::showControllerProfileEditor();
       return;
@@ -565,6 +646,8 @@ public:
 
     juce::Component::SafePointer<CCMappingComponent> safe(this);
     std::function<void(int, int)> cb = [s, foh, safe](int cc, int) {
+      if (safe == nullptr)
+        return;
       if (foh) {
         s->setFohCC(cc);
         s->allowCC(cc);
@@ -591,6 +674,8 @@ public:
 
     juce::Component::SafePointer<CCMappingComponent> safe(this);
     std::function<void(int, int)> cb = [s, safe](int cc, int) {
+      if (safe == nullptr)
+        return;
       s->setMuteCC(cc);
       s->allowCC(cc);
       juce::MessageManager::callAsync([safe, cc] {
@@ -1179,11 +1264,11 @@ public:
   void refreshAfterCapture(int boundCC) {
     updateMappingList();
     mappingList.updateContent();
-    fohCCEditor.setText(formatOptionalCC(slot.getFohCC()),
+    fohCCEditor.setText(formatMixerCC(slot.getFohCC()),
                         juce::dontSendNotification);
-    iemCCEditor.setText(formatOptionalCC(slot.getIemCC()),
+    iemCCEditor.setText(formatMixerCC(slot.getIemCC()),
                         juce::dontSendNotification);
-    muteCCEditor.setText(formatOptionalCC(slot.getMuteCC()),
+    muteCCEditor.setText(formatMixerCC(slot.getMuteCC()),
                          juce::dontSendNotification);
     swapCCEditor.setText(formatOptionalCC(slot.getSwapCC()),
                          juce::dontSendNotification);

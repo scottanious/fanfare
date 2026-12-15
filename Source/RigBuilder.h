@@ -94,12 +94,17 @@ public:
             for (int i = 0; i < n; ++i) {
                 auto cv = chans->getReference(i);
                 if (auto *chain = cv.getProperty("chain", juce::var()).getArray()) {
-                    for (int p = 0; p < (int)chain->size() && p < 3; ++p) {
+                    for (int p = 0; p < chain->size() && p < RackSlot::kMaxChainSlots; ++p) {
                         auto pv = chain->getReference(p);
                         if (!pv.isObject())
                             continue;
                         const juce::String rawPath = pv.getProperty("path", "").toString();
                         if (rawPath.isEmpty())
+                            continue;
+                        // Linked AU settings are resolved at transition time, when
+                        // the latest shared preset is available.
+                        if (isPreload && cv.getProperty("processingLink", juce::var{}).isObject()
+                            && LinkedStripProcessing::isAudioUnitEffect(rawPath))
                             continue;
                         BuildEntry e;
                         e.pv = pv;
@@ -165,8 +170,10 @@ public:
                 }
             }
         };
-        collectMasterFx("fohFx", true);
-        collectMasterFx("iemFx", false);
+        if (!isPreload) {
+            collectMasterFx("fohFx", true);
+            collectMasterFx("iemFx", false);
+        }
 
         // Partition into TWO non-overlapping phases to prevent cross-thread AB-BA
         // deadlocks (Windows PE Loader Lock / vendor singleton mutex vs Win32 SendMessage):

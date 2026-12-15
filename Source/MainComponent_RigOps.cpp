@@ -484,6 +484,7 @@ void MainComponent::loadRigAsync(const juce::File &file,
                 // hold so preload text can't instantly wipe it); the left
                 // segment stays reserved for live MIDI readout.
                 safeThis->showSongStatus("SONG: " + message);
+                safeThis->reviewLegacyStageMixerControls();
 
                 if (!failed.empty()) {
                   safeThis->showMissingPluginsWarning(failed);
@@ -766,7 +767,7 @@ void MainComponent::resetToNewSong() {
   auto performReset = [this] {
     closeAllPluginWindows();
   closeNoteRangeOverlay();
-    engine.clearAllRacks();
+    engine.clearAllRacks(true);
     engine.resetScenesToDefault();
     currentRigFile = juce::File{};
     currentSetupIndex = -1;

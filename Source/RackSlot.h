@@ -11,6 +11,7 @@
 
 #include "Logger.h"
 #include "MidiLearnBus.h"
+#include "LinkedStripProcessing.h"
 #include "SlotPatchRemain.h"
 #include "ChannelStripProcessor.h"
 #include "SimpleArpeggiator.h"
@@ -35,7 +36,7 @@
  */
 class RackSlot {
 public:
-  RackSlot(const juce::String &name) : slotName(name) {
+  RackSlot(const juce::String &name, int position = -1) : mixerPosition(position), slotName(name) {
     setDefaultCCs();
     mp3Player.addListener(&mp3AutoUnbypassListener);
   }
@@ -2777,6 +2778,10 @@ public:
   void setAllowProgramChange(bool b) { allowProgramChange.store(b, std::memory_order_relaxed); }
   bool getAllowProgramChange() const { return allowProgramChange.load(std::memory_order_relaxed); }
 
+  int getMixerPosition() const { return mixerPosition; }
+  static constexpr int kInheritMixerCc = -1;
+  static constexpr int kDisableMixerCc = -2;
+
   int getFohCC() const { return fohCC.load(); }
   void setFohCC(int cc) {
     fohCC.store(cc);
@@ -2860,6 +2865,7 @@ public:
 
 private:
   mutable juce::SpinLock nameLock;
+  const int mixerPosition;
   juce::String slotName;
   std::atomic<bool> nameIsAuto{true};
   int iconIndex = 0; // ChannelIcon cast to int for persistence
@@ -3017,6 +3023,9 @@ private:
   juce::MidiBuffer synthMidiScratch; // note-range-filtered MIDI for the synth
 
   FanfareDSP::ChannelStripProcessor strip;
+public:
+  Fanfare::LinkedStripProcessing linkedProcessing;
+private:
 
   void updateCachedPluginMetaLocked() {
     bool any = false;
