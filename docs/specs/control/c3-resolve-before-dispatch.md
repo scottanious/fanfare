@@ -1,6 +1,12 @@
-# C3. Resolve before dispatch
+# C3. Which assignment wins when you use a control
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+
+## In a show or rehearsal
+
+A knob normally changes the headphone level, but in one song you want a different knob to do that job. You should be able to see which one works in that song. If the keyboard and mixer controller both send CC16, only the device assigned to the headphone level should change it. If you hold a pad while switching setups, releasing it should finish the original action safely.
+
+## Implementation rules
 
 1. Each action MUST declare its eligible scopes. For a target eligible in several scopes, the proposed order is song exception or explicit disable, current Stage Setup default, then explicitly eligible app fallback. A disable suppresses the effective binding for that target in that context. An absent override signals inheritance. An override with an unavailable source stays visible and inactive. The default for host performance commands is to avoid unexpected fallthrough from such an override. An intentional fallback can be declared and shown.
 2. Scope priority for a given target and collision handling across targets are separate rules. Resolve both against the current effective context. New host bindings that make the same device/gesture drive two unrelated commands MUST be rejected or explicitly resolved before activation. Intentional fan-out requires an explicit route. Existing ambiguous assignments can retain a known compatibility winner with a diagnostic until the musician makes a choice. A source that is unavailable or a target that rejects the action MUST have a defined routing outcome. Iteration order must never be the policy.
@@ -30,4 +36,4 @@ For example, mapping nanoKONTROL Knob 1 to a numbered IEM base fader resolves th
 
 ## Related specs
 
-[C1 Device roles and layouts](c1-device-roles-and-layouts.md) · [C2 Actions, bindings and targets](c2-actions-bindings-and-targets.md) · [C4 Execution boundary and compatibility](c4-execution-boundary-and-compatibility.md)
+[C1 Which keyboard or controller does each job](c1-device-roles-and-layouts.md) · [C2 What a button or fader controls](c2-actions-bindings-and-targets.md) · [C4 Keeping controls responsive and existing assignments working](c4-execution-boundary-and-compatibility.md)

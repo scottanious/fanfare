@@ -1,8 +1,8 @@
 # Fanfare architecture roadmap
 
-Fanfare can keep its live mixer and make recalls predictable by giving hardware routing, song content, control bindings and performance state clear owners. Start at the seams where the same operation already has two meanings. Fix IEM base level versus trim across save, recall and desktop/MIDI/remote, and make a song transition publish success only after it commits. These changes establish the contracts that later work on Controls, setlists and practice can reuse.
+Start with two results you can check at rehearsal. If the app says the next song loaded, its screen, controls, and sound should agree. If you set the audience and headphone mixes differently and save the song, both should come back as saved. Getting those right will give later work on hardware controls, setlists, and practice a common way to apply and verify changes.
 
-[Software manual](../README.md) · [Current-state review](current-state.md) · [Song specs](../specs/song/README.md) · [Control specs](../specs/control/README.md) · [Open decisions](decisions.md)
+[Software manual](../README.md) · [Live sound terms](terms.md) · [Current-state review](current-state.md) · [Song specs](../specs/song/README.md) · [Control specs](../specs/control/README.md) · [Open decisions](decisions.md)
 
 The [platform assessment](platform-assessment.md) explains the engine, lifecycle and integration boundaries behind this sequence. The [development and verification guide](engineering-practice.md) defines evidence for reviewing each slice.
 

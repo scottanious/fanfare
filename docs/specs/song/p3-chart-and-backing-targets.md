@@ -1,6 +1,12 @@
-# P3. Chart and backing targets
+# P3. Charts and backing-track controls
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+
+## In a show or rehearsal
+
+You open a song's PDF chart in Gig Notepad and select one of its backing tracks to rehearse. Pressing Play or jumping back ten seconds should affect the selected track. A hardware button assigned to a specific other track keeps that assignment. If you switch songs or recordings, the old practice loop or a late Play command should never affect the newly selected recording. What Start and Fade Stop should do, and whether opening a song should stop break music, are open choices.
+
+## Implementation rules
 
 A chart is an attachment to a song. A backing part is a song media assignment with an explicit playback destination in the rack. Gig Notepad is a surface for seeing the current song's chart and operating the chosen backing target. Chart, backing audio and a song's tempo can refer to the same arrangement. They retain independent runtime state unless an explicit sync mode ties them together.
 
@@ -12,7 +18,7 @@ A chart is an attachment to a song. A backing part is a song media assignment wi
 
 - A–B loop points and practice speed MUST have a declared session lifetime tied to the backing target and song instance. Changing the selected media or recalling a song MUST invalidate stale loop and speed operations. The currently shipped practice controls can remain the adapter while the shared session owns that state. [Review of the upstream practice update](../../architecture/current-state.md#upstream-update-at-the-branch-base)
 
-**Open decisions** [D6 backing and break transport boundaries](../../architecture/decisions.md#d6-backing-and-break-transport-boundaries)
+**Open decisions** [D6 backing and break transport boundaries](../../architecture/decisions.md#d6-where-should-playback-start-and-stop)
 
 ## Acceptance examples
 
@@ -23,4 +29,4 @@ A chart is an attachment to a song. A backing part is a song media assignment wi
 
 ## Related specs
 
-[P4 Click, cue, count-in and timing](p4-click-cue-count-in-and-timing.md) · [P5 Runtime readout](p5-runtime-readout.md) · [S2 Live state and New Song](s2-live-state-and-new-song.md) · [S3 Song save and schema](s3-song-save-and-schema.md)
+[P4 Metronome, count-in, and who hears them](p4-click-cue-count-in-and-timing.md) · [P5 What the screen and tablet say is happening](p5-runtime-readout.md) · [S2 What carries over when you start a new song](s2-live-state-and-new-song.md) · [S3 What Save Song keeps](s3-song-save-and-schema.md)

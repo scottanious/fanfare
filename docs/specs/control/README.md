@@ -1,11 +1,11 @@
 # Control specs
 
-Hardware roles, binding resolution, command execution and live mixer semantics.
+These specs explain what happens when you connect a controller, choose an assignment, or adjust sound during a performance. Each starts with an example you can review without knowing the MIDI or audio details.
 
-[Software manual](../../README.md) · [Architecture roadmap](../../architecture/roadmap.md) · [Open decisions](../../architecture/decisions.md)
+[Software manual](../../README.md) · [Live sound terms](../../architecture/terms.md) · [Open decisions](../../architecture/decisions.md) · [Architecture roadmap](../../architecture/roadmap.md)
 
-- [C1. Device roles and layouts](c1-device-roles-and-layouts.md)
-- [C2. Actions, bindings and targets](c2-actions-bindings-and-targets.md)
-- [C3. Resolve before dispatch](c3-resolve-before-dispatch.md)
-- [C4. Execution boundary and compatibility](c4-execution-boundary-and-compatibility.md)
-- [C5. Mixer semantics](c5-mixer-semantics.md)
+- [C1. Which keyboard or controller does each job](c1-device-roles-and-layouts.md)
+- [C2. What a button or fader controls](c2-actions-bindings-and-targets.md)
+- [C3. Which assignment wins when you use a control](c3-resolve-before-dispatch.md)
+- [C4. Keeping controls responsive and existing assignments working](c4-execution-boundary-and-compatibility.md)
+- [C5. Audience and headphone mix controls](c5-mixer-semantics.md)

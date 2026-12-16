@@ -1,6 +1,12 @@
-# C2. Actions, bindings and targets
+# C2. What a button or fader controls
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+
+## In a show or rehearsal
+
+A fader can mean “change mixer channel 3” or “change the organ.” When the organ moves to channel 5, those two assignments deliberately behave differently. For any assignment, you should be able to see what it controls before you move it. The same command for the same target should have the same effect whether it comes from the screen, hardware, or tablet. Which kind of assignment to use for shared faders is still open.
+
+## Implementation rules
 
 An action has a stable identifier, value or trigger semantics, eligible target kinds, availability rules and an execution entry point. Bindings can refer to a rig mixer position, song object, setlist occurrence, device role, or an explicit contextual target such as the selected practice player. Names and numeric positions may be displayed together. An action identifier stays stable when its display name changes.
 
@@ -8,7 +14,7 @@ Use the first slice to define `Set FOH level`, `Set IEM base level`, `Set IEM tr
 
 The first shared bindings may use fixed mixer positions, including an explicitly supported Monitor In target. A song exception that needs to follow an authored strip or layer uses song identity. A future selected-strip or named mixer-role mapping requires its own declared semantics. Changing the song, renaming a strip, moving position or replacing a layer MUST have a defined effect for each kind of target. A disappeared song object leaves a diagnosable unresolved binding.
 
-**Open decisions** [D1 shared fader targets](../../architecture/decisions.md#d1-mixer-addressing-and-live-adjustments)
+**Open decisions** [D1 shared fader targets](../../architecture/decisions.md#d1-what-should-a-physical-fader-follow)
 
 ## Acceptance examples
 
@@ -18,4 +24,4 @@ The first shared bindings may use fixed mixer positions, including an explicitly
 
 ## Related specs
 
-[C3 Resolve before dispatch](c3-resolve-before-dispatch.md) · [C4 Execution boundary and compatibility](c4-execution-boundary-and-compatibility.md) · [C5 Mixer semantics](c5-mixer-semantics.md) · [S4 Snapshot recall](../song/s4-snapshot-recall.md) · [P1 Setlist and shortcut identity](../song/p1-setlist-and-shortcut-identity.md)
+[C3 Which assignment wins when you use a control](c3-resolve-before-dispatch.md) · [C4 Keeping controls responsive and existing assignments working](c4-execution-boundary-and-compatibility.md) · [C5 Audience and headphone mix controls](c5-mixer-semantics.md) · [S4 Switching between sections of a song](../song/s4-snapshot-recall.md) · [P1 Songs in a setlist and songs on shortcuts](../song/p1-setlist-and-shortcut-identity.md)

@@ -1,6 +1,12 @@
-# C4. Execution boundary and compatibility
+# C4. Keeping controls responsive and existing assignments working
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+
+## In a show or rehearsal
+
+While Fanfare opens a window or prepares a file, an ordinary fader move should still feel responsive. Old controller assignments should keep working during migration. A Learn action queued for the song you were editing must never land in a different song just because you switched before it finished. The rules below define which work is safe to do while audio is running and how old assignments are carried forward.
+
+## Implementation rules
 
 - Keep continuous controls on an appropriate low-latency path. Resolve expensive policy, string references and file data off the audio thread. Publish bounded lookup data or stable handles for time-sensitive dispatch. Run window operations, file actions and other slow commands through an appropriate message or worker path, with context validation at execution time.
 - Begin with adapters around Stage bindings and legacy song CCs. Preserve a legacy strip CC's input mask, channel filter and any passthrough until repair is explicit. A number match alone is insufficient to prove a legacy mapping and a source-qualified Stage default equivalent. Renaming a role, changing channel conditioning or connecting a replacement device MUST invalidate affected lookup state.
@@ -16,4 +22,4 @@
 
 ## Related specs
 
-[C3 Resolve before dispatch](c3-resolve-before-dispatch.md) · [S2 Live state and New Song](../song/s2-live-state-and-new-song.md) · [S3 Song save and schema](../song/s3-song-save-and-schema.md)
+[C3 Which assignment wins when you use a control](c3-resolve-before-dispatch.md) · [S2 What carries over when you start a new song](../song/s2-live-state-and-new-song.md) · [S3 What Save Song keeps](../song/s3-song-save-and-schema.md)

@@ -1,6 +1,12 @@
-# S3. Song save and schema
+# S3. What Save Song keeps
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+
+## In a show or rehearsal
+
+The audience needs less organ, but the performer wants more organ in their headphones. You set those levels independently, save the song, and reopen it. Each mix should return to its own saved level. If you open an older file that saved just one level, Fanfare uses the older meaning for that value. A chart, recording, or preset that is missing should still be identifiable so you can find it again. Whether Save Song should also update the selected snapshot is a separate open choice.
+
+## Implementation rules
 
 The compatibility boundary is the document codec. A field's default, legacy import, resolved meaning and export belong to that boundary even while the old engine paths coexist. Begin with mix fields and processing references. Adopt one shared implementation per field group for full-song, snapshot and strip paths when those paths carry the same field.
 
@@ -9,7 +15,7 @@ The compatibility boundary is the document codec. A field's default, legacy impo
 - Save MUST write authored song data through an atomic replacement with backup behavior. Preserve opaque plug-in state, missing dependency references and unrecognized supported-version data that the operation did not replace. Old readers and writers must have an explicit compatibility strategy before new fields change the outcome for a shared file.
 - Media paths and preset paths MUST pass through a common reference policy even if their underlying storage differs. Preserve the old location for diagnostics and relink. When a portable relative reference can be resolved unambiguously, allow it. Ask for a relink on ambiguity. Saving alone must not substitute a different track, PDF or song with the same basename.
 
-**Open decisions** [D4 save and snapshot capture](../../architecture/decisions.md#d4-song-and-snapshot-capture)
+**Open decisions** [D4 save and snapshot capture](../../architecture/decisions.md#d4-what-should-save-song-keep)
 
 ## Acceptance examples
 
@@ -19,4 +25,4 @@ The compatibility boundary is the document codec. A field's default, legacy impo
 
 ## Related specs
 
-[S4 Snapshot recall](s4-snapshot-recall.md) · [S5 Shared processing and prepared dependencies](s5-shared-processing-and-prepared-dependencies.md) · [C5 Mixer semantics](../control/c5-mixer-semantics.md) · [P3 Chart and backing targets](p3-chart-and-backing-targets.md)
+[S4 Switching between sections of a song](s4-snapshot-recall.md) · [S5 Sharing sound settings across songs](s5-shared-processing-and-prepared-dependencies.md) · [C5 Audience and headphone mix controls](../control/c5-mixer-semantics.md) · [P3 Charts and backing-track controls](p3-chart-and-backing-targets.md)

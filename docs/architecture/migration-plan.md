@@ -2,7 +2,7 @@
 
 [Software manual](../README.md) · [Architecture roadmap](roadmap.md) · [Verification guide](engineering-practice.md) · [Open decisions](decisions.md)
 
-**Status** Proposed execution plan. Implementation can start after the first slice is authorized. The numbered specs own the intended behavior. This plan describes how to reach it while keeping a known-good build available and keeping the existing workflows usable during each change.
+**Status** Proposed execution plan. Keep the build and settings that already work for a show. Test each planned change with copied songs and settings, then rehearse the combined build before relying on it. The numbered specs describe what each change should do. This plan describes who does the work and how to know when it is ready.
 
 ## Two baselines and a rehearsal set
 

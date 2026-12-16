@@ -1,6 +1,12 @@
-# C5. Mixer semantics
+# C5. Audience and headphone mix controls
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+
+## In a show or rehearsal
+
+The band asks for more keyboard in their headphones while the audience mix sounds right. You should be able to change the keyboard's monitor level without changing what the audience hears. Fanfare also has IEM trim, an extra adjustment applied to that monitor level. The fader and trim should keep their separate meanings on the desktop, hardware controller, and tablet. The older tablet operation stays usable as a trim control during migration.
+
+## Implementation rules
 
 - FOH base level, IEM base level, IEM trim, bus enable, strip mute, solo and master level are distinct controls. Use explicit internal names and preserve their scaling and target in desktop, MIDI and remote. IEM trim multiplies IEM base level for that strip. An IEM base fader change MUST leave trim as it was. Strip mute and bus enable MUST retain their own documented effects, including any soft drain needed for held notes.
 - Fader linking MUST be a declared operation or mode. When active it defines how a move changes both bases. A caller executing a single independent mix action MUST get the same outcome regardless of source. During migration characterize old UI-link and MIDI behavior before bringing the adapters into agreement.
@@ -8,7 +14,7 @@
 
 [C2 defines the action and target contract](c2-actions-bindings-and-targets.md). This spec defines the value, destination and effect of each mix operation.
 
-**Open decisions** [D1 live mix lifetime and shared fader targets](../../architecture/decisions.md#d1-mixer-addressing-and-live-adjustments)
+**Open decisions** [D1 live mix lifetime and shared fader targets](../../architecture/decisions.md#d1-what-should-a-physical-fader-follow)
 
 ## Acceptance examples
 
@@ -18,4 +24,4 @@
 
 ## Related specs
 
-[C2 Actions, bindings and targets](c2-actions-bindings-and-targets.md) · [S3 Song save and schema](../song/s3-song-save-and-schema.md) · [S4 Snapshot recall](../song/s4-snapshot-recall.md) · [P4 Click, cue, count-in and timing](../song/p4-click-cue-count-in-and-timing.md)
+[C2 What a button or fader controls](c2-actions-bindings-and-targets.md) · [S3 What Save Song keeps](../song/s3-song-save-and-schema.md) · [S4 Switching between sections of a song](../song/s4-snapshot-recall.md) · [P4 Metronome, count-in, and who hears them](../song/p4-click-cue-count-in-and-timing.md)

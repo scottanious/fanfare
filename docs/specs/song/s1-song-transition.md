@@ -1,6 +1,12 @@
-# S1. Song transition
+# S1. Switching songs during a show
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+
+## In a show or rehearsal
+
+Song A is open and you press Next to load Song B. Until B is ready, the app should show A as the current song and keep A available for an ordinary recall. If the switch succeeds, the displayed song, the sound, and the controls should all move to B together. If the switch fails, report which song is actually available and keep your place in the set. Some plug-ins require the existing Clean Slate option to clear the old setup early. In that case, the app needs to tell you if A is no longer playable.
+
+## Implementation rules
 
 A **song document** is the saved arrangement. A **prepared song** is a particular document revision with resolved references, routing, applicable overrides, dependencies and any staged plug-ins. A **song instance** is one committed activation in the live engine. Two recalls of the same file create distinct instances.
 
@@ -28,4 +34,4 @@ Reference seams are the apply result in `FanfareEngine`, completion in `RigTrans
 
 ## Related specs
 
-[S2 Live state and New Song](s2-live-state-and-new-song.md) · [S5 Shared processing and prepared dependencies](s5-shared-processing-and-prepared-dependencies.md) · [P2 Navigation and readiness](p2-navigation-and-readiness.md)
+[S2 What carries over when you start a new song](s2-live-state-and-new-song.md) · [S5 Sharing sound settings across songs](s5-shared-processing-and-prepared-dependencies.md) · [P2 Where Next takes you](p2-navigation-and-readiness.md)

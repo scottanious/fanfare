@@ -1,6 +1,12 @@
-# C1. Device roles and layouts
+# C1. Which keyboard or controller does each job
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+
+## In a show or rehearsal
+
+At home the piano sound and the organ sound might use one keyboard. At a gig you might want the organ on a second keyboard. A Stage Setup lets you assign the physical keyboards to jobs such as Main Keys and Upper Keys without editing every song. If Upper Keys is missing, the chosen fallback should be clear. The mixer controller keeps its own assignment, even if it sends some of the same messages as the keyboard.
+
+## Implementation rules
 
 A **device** is an observed MIDI endpoint. A **role** is its assigned job in a Stage Setup. A **layout** labels and interprets the controls the device sends in a particular mode. A **binding** connects a gesture from a source to an action and target. One endpoint may cover several roles, and a role may use a different endpoint in another Stage Setup.
 
@@ -18,4 +24,4 @@ A **device** is an observed MIDI endpoint. A **role** is its assigned job in a S
 
 ## Related specs
 
-[C3 Resolve before dispatch](c3-resolve-before-dispatch.md) · [C4 Execution boundary and compatibility](c4-execution-boundary-and-compatibility.md) · [C5 Mixer semantics](c5-mixer-semantics.md)
+[C3 Which assignment wins when you use a control](c3-resolve-before-dispatch.md) · [C4 Keeping controls responsive and existing assignments working](c4-execution-boundary-and-compatibility.md) · [C5 Audience and headphone mix controls](c5-mixer-semantics.md)

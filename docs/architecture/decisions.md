@@ -1,41 +1,71 @@
-# Open architecture decisions
+# Decisions about how Fanfare should behave
 
-[Software manual](../README.md) · [Roadmap](roadmap.md) · [Current-state review](current-state.md)
+[Software manual](../README.md) · [Live sound terms](terms.md) · [What Fanfare does today](current-state.md)
 
-Each item is open. Confirm the behavior in the owning spec and record the compatibility implications when a decision is made.
+Start with the situation you can picture onstage. Describe what you expect to hear or see after the action. The suggested trials give us something concrete to try together. All six decisions are open. The technical links lead to the draft rules and tests that would change once the behavior is agreed.
 
-## D1. Mixer addressing and live adjustments
+<a id="d1-mixer-addressing-and-live-adjustments"></a>
 
-Should a shared fader address a fixed rack position or follow a named part such as Keys or Vocals across songs? Should a venue-level mix adjustment survive a snapshot recall?
+## D1. What should a physical fader follow?
 
-Start by testing fixed shared positions with song-local exceptions. Compare the transition from a two-board song with separate instruments to a one-board song with a layered strip. Check whether a live FOH or IEM adjustment should be a session value, an authored mix change or a named snapshot edit. [C2](../specs/control/c2-actions-bindings-and-targets.md) · [C5](../specs/control/c5-mixer-semantics.md) · [S4](../specs/song/s4-snapshot-recall.md)
+At soundcheck, you assign fader 3 on a hardware controller to the third mixer channel in Fanfare. That channel holds piano in the first song and organ in the next. When you reach for fader 3 in the next song, should it still control channel 3? Or should it find the piano wherever it is, then do nothing if the song has no piano? A fixed position gives the surface a predictable layout. Following an instrument can help when song layouts vary. We could let the musician choose which behavior each fader uses.
 
-## D2. Show navigation and shortcuts
+There is a second choice about live adjustments. Suppose the singer asks for more piano in their headphones during soundcheck. When the musician switches from the Verse snapshot to the Chorus snapshot, should that adjustment carry through the show, or should Chorus restore its own saved levels? Decide separately which changes should last for the show and which the musician should be able to save for future shows. [D4 covers what Save does](#d4-what-should-save-song-keep).
 
-After an off-list recall, should Next advance from the existing show cursor, adopt an explicitly selected occurrence, or play a deliberate one-off insertion? Confirm when the numbered shortcut bank is useful and which behavior is expected after a missing or removed occurrence.
+**Try first.** Switch between two songs with different mixer layouts using numbered faders, then change the headphone mix and switch snapshots. For each step, write down which instrument should move and which level should carry over. [C2](../specs/control/c2-actions-bindings-and-targets.md) · [C5](../specs/control/c5-mixer-semantics.md) · [S4](../specs/song/s4-snapshot-recall.md)
 
-Start by testing the anchored Next behavior from `develop` with a repeat song and an off-list encore. Treat a one-off insertion as a distinct operation if needed. [P1](../specs/song/p1-setlist-and-shortcut-identity.md) · [P2](../specs/song/p2-navigation-and-readiness.md)
+<a id="d2-show-navigation-and-shortcuts"></a>
 
-## D3. Practice timing
+## D2. What comes next after a song request?
 
-Should practice click run independently, share a backing track's tempo, or follow its beat phase through seeks, A–B loops, speed changes and page cues? If synchronization is useful, decide who owns the preference and which track metadata or authoring supports it.
+You have just played the second song in a set. Someone requests an encore, so you open it directly from the song library or a shortcut. When you press **Next** after the encore, should Fanfare resume at song three? If the encore also appears later in the set, should choosing it directly move your place in the set, or should that require choosing the specific setlist row?
 
-Start by testing explicit Play and Click actions on a chart whose meter and tempo differ from the backing count-in. Add sync only with a clear clock source and timing policy. [P4](../specs/song/p4-click-cue-count-in-and-timing.md)
+A separate **Play Next** action could let you insert one request and then return to the show order. Decide whether that is a workflow people need, whether the numbered shortcut bank still serves a purpose, and what the operator should see when the next file is missing or its row has been removed.
 
-## D4. Song and snapshot capture
+**Try first.** Start with the proposal from the integration build: a direct song load leaves your place in the setlist intact. Try it with one song that appears twice and an encore loaded from the Library. Check which song Next Up shows before and after the encore. [P1](../specs/song/p1-setlist-and-shortcut-identity.md) · [P2](../specs/song/p2-navigation-and-readiness.md)
 
-Should Save Song also capture the live mix into the selected snapshot, or should snapshot capture require its own operation? Decide how a saved starting mix and the snapshot highlight should relate when reopening a song.
+<a id="d3-practice-timing"></a>
 
-Exercise legacy Save and Recall behavior first. Preserve its capture policy during the initial IEM round-trip fix, then decide what future saves should capture. [S3](../specs/song/s3-song-save-and-schema.md) · [S4](../specs/song/s4-snapshot-recall.md)
+## D3. Should the metronome follow the backing track?
 
-## D5. Snapshot and linked processing
+You open a chart, start the backing track, and turn on the metronome in your headphones. There are three different things it could do.
 
-Can a named snapshot explicitly override a DSP field inherited from a shared strip preset? If it can, decide how those overrides persist and how a later preset update rebases them.
+| Choice | What you would hear |
+| --- | --- |
+| Run independently | The metronome keeps the speed you set. The backing track can start, pause, or jump to a new spot independently. |
+| Match the backing track's speed | The metronome ticks at the same rate. Its ticks can still land between the beats in the recording. |
+| Line up with the beats in the recording | The ticks land with the recording, including after a jump or a practice loop. Fanfare needs information about where the beats are in the file. |
 
-Keep the existing skip of linked DSP on snapshot recall during initial migration. Try a shared vocal preset and a song with two snapshots that were captured before the preset was linked. [S4](../specs/song/s4-snapshot-recall.md) · [S5](../specs/song/s5-shared-processing-and-prepared-dependencies.md)
+If we add an option to follow the track, decide whether it is saved with the song, remembered as a practice preference, or used only until the song changes. Also decide how it should behave when you slow the track down, loop a passage, or use an external device for timing. Turning a PDF page would need a separate, deliberate link to a place in the recording.
 
-## D6. Backing and break transport boundaries
+**Try first.** Operate Play and Click separately on a chart where the song's metronome and the backing track's count-in use different speeds or beat groupings. Try jumping back ten seconds. Describe whether matching speed is enough or the ticks need to land on the recorded beats. [P4](../specs/song/p4-click-cue-count-in-and-timing.md)
 
-Should Start seek to file zero or the authored cue-in? What should Fade Stop leave as the next start position? Should break music continue, fade or stop on a full song recall?
+<a id="d4-song-and-snapshot-capture"></a>
 
-Trace the shipped operations from the player, Notepad, MIDI and remote before selecting defaults. Preserve their existing behaviors through compatibility where a changed default would affect a performance. [P3](../specs/song/p3-chart-and-backing-targets.md)
+## D4. What should Save Song keep?
+
+You recall the Chorus snapshot, turn up the organ, and press **Save Song**. When you reopen the song tomorrow, what level should the organ start at? After switching to Verse and back to Chorus, should Chorus use the newly saved level or the Chorus level you had stored before? The app paths reviewed for this manual capture the active snapshot during song save, so one button can affect both.
+
+The choice is whether to preserve that combined action or require a separate **Save Snapshot**. The combined action is quick. Separate actions make it easier to save the song's starting sound without accidentally changing a section of the performance. Also decide which snapshot, if any, should be shown as applied when the song opens.
+
+**Try first.** Save and reopen a copy of a song with two snapshots, then switch between them. Keep the existing capture policy while fixing the separate issue of headphone levels being lost on reopen. [Observed save and recall behavior](current-state.md#3-recall-a-song-or-snapshot-during-a-set) · [S3](../specs/song/s3-song-save-and-schema.md) · [S4](../specs/song/s4-snapshot-recall.md)
+
+<a id="d5-snapshot-and-linked-processing"></a>
+
+## D5. Can a song section change a shared sound setting?
+
+Several songs use the same vocal channel preset, so you can adjust microphone tone in one place. A saved Chorus snapshot has different tone settings for that vocal channel. When you switch to Chorus, should it keep using the shared preset? Or should Chorus be able to store a deliberate exception just for that section?
+
+Keeping the shared setting makes one adjustment apply wherever the preset is used. Allowing an exception gives sections more flexibility, and the app needs to make clear which setting wins. If exceptions are allowed, decide what a later edit to the preset does to settings the Chorus did or did not change.
+
+**Try first.** Link one vocal preset to a song with two existing snapshots, change the preset, then switch snapshots. Keep the linked setting in effect during the initial migration, as in the reviewed integration code. [S4](../specs/song/s4-snapshot-recall.md) · [S5](../specs/song/s5-shared-processing-and-prepared-dependencies.md)
+
+<a id="d6-backing-and-break-transport-boundaries"></a>
+
+## D6. Where should playback start and stop?
+
+The backing recording starts with eight seconds of material you usually skip. You mark the place where you want the song to begin. Should **Start** jump to the beginning of the file or to your marked start? After **Fade Stop** lowers the track to silence, where should a subsequent **Play** begin?
+
+Break music is a separate case. When the band is returning from intermission, should opening the next song let break music continue until someone stops it, fade it automatically, or stop it immediately? Continuing allows you to get the next song ready while the break music plays. Automatic stopping is useful if choosing the song also means the performance is about to begin.
+
+**Try first.** Run Start, Fade Stop, and Play from the player, Notepad, and any assigned controller or remote command. Test loading a song while break music plays. Record the existing results before choosing one expected behavior for each operation. [P3](../specs/song/p3-chart-and-backing-targets.md)

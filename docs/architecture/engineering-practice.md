@@ -2,7 +2,7 @@
 
 [Software manual](../README.md) · [Platform assessment](platform-assessment.md) · [Roadmap](roadmap.md)
 
-The goal is for a contribution to make the product easier to understand and test after it lands. That applies to human and agent-assisted changes. A narrow feature can still add substantial debt when it creates another source of truth, hides a failure, or works only from the surface used to demo it. The most effective controls here are small, checkable engineering agreements on the behavior that changes.
+Suppose a change fixes the headphone fader in the desktop mixer. A useful review also asks what happens when you use a hardware fader, open the tablet controls, or save and reopen the song. Start by agreeing on what the performer should experience, then ask for the smallest checks that show the change works wherever it applies. Use the same evidence for human and agent-assisted changes.
 
 ## Make a change reviewable
 

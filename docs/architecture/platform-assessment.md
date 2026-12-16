@@ -1,10 +1,10 @@
 # Fanfare platform architecture assessment
 
-[Software manual](../README.md) · [Workflow review](current-state.md) · [Roadmap](roadmap.md) · [Development and verification](engineering-practice.md)
+[Software manual](../README.md) · [Live sound terms](terms.md) · [Workflow review](current-state.md) · [Roadmap](roadmap.md) · [Development and verification](engineering-practice.md)
 
-Fanfare has credible foundations for a live instrument host. It has a purpose-built mixer and DSP path, preserves held notes during snapshots, stages expensive plug-in work, isolates scanning in a child process, and tests some audio behavior through the real engine. The larger weakness is that control, persistence and lifecycle decisions lack similarly clear boundaries. Desktop code, MIDI dispatch, remote handlers and the engine sometimes each decide what the same user action means or when it has succeeded. More surfaces and more contributors will multiply that cost unless the app gives those decisions a single owner and makes their outcomes independently verifiable.
+Fanfare already solves hard live-performance problems. It can let held notes finish through a snapshot change, prepare a song ahead of time, and scan plug-ins in a separate process. It also tests some audio behavior through the real mixer. The main weakness is how those parts work together. For example, a song can be reported as loaded even after the audio engine turns down the request. The desktop, tablet, and hardware controls should all get the same answer about what happened. As more people work on Fanfare, the code needs a single place to define and verify that answer.
 
-The long-term fit is a **modular monolith**. Keep the single desktop host and its low-latency engine. Give application operations, saved documents, prepared runtime state and external systems clear interfaces inside the same application. Extract these boundaries from working behavior in small slices, starting where the current design can misreport a song load or restore the wrong mix. Most of the value comes from clearer ownership and verification, before any reorganization into separate libraries.
+Keep the single desktop application and its live mixer. Inside it, give saved files, preparation, and live control clear jobs and interfaces. In software architecture this is a **modular monolith**. Start by making song switching and mix recall reliable through their existing entry points. Those changes can show which rules belong together before moving code into separate libraries.
 
 ## Scope and evidence
 

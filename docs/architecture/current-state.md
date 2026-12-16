@@ -1,8 +1,8 @@
 # Fanfare architecture review
 
-This review follows four musician workflows. They cover rig setup and control assignment, moving the same song between rigs, recalling songs and snapshots during a set, and practicing against a chart and backing track. The recurring design problem is that routing, command ownership and saved state are often decided in the feature that happens to receive the event. The Controls inventory exposes that problem because a row can describe a saved assignment without establishing what the current input will actually do.
+The review follows four things a musician does. Set up controllers, play the same song with different equipment, switch songs or sections during a show, and practice from a chart with a recording. One recurring problem is that the screen, hardware, and tablet can each interpret the same action differently. For example, a saved knob assignment may appear in Controls even when it is unavailable or another assignment will get the message first. The sections below trace those examples to the code that was reviewed.
 
-[Software manual](../README.md) · [Roadmap](roadmap.md) · [Open decisions](decisions.md)
+[Software manual](../README.md) · [Live sound terms](terms.md) · [Roadmap](roadmap.md) · [Open decisions](decisions.md)
 
 ## Revisions and evidence
 
