@@ -6,6 +6,8 @@ Fanfare can keep its live mixer and make recalls predictable by giving hardware 
 
 The [platform assessment](platform-assessment.md) explains the engine, lifecycle and integration boundaries behind this sequence. The [development and verification guide](engineering-practice.md) defines evidence for reviewing each slice.
 
+The [migration plan](migration-plan.md) covers how to assign the work, prepare and verify combined builds, and keep a compatible recovery path during rollout.
+
 ## Proposed ownership
 
 | Owner | Owns | Example |
