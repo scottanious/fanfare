@@ -1,6 +1,6 @@
 # C2. What a button or fader controls
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Strip MIDI assignments](../current/control/strip-midi-assignments.md)
 
 ## In a show or rehearsal
 

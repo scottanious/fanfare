@@ -5,6 +5,7 @@ Use this manual to agree on what should happen when someone plays a show, then g
 | Start here | What it covers |
 | --- | --- |
 | [How upstream trunk works](architecture/current-state.md) | The current application across live audio, instruments, files, remote, devices and releases. |
+| [Current internal contracts](specs/current/README.md) | Individual source-backed references for developers and agents. Find the existing owner, callers, saved and live state, and what to verify before changing a behavior. |
 | [Platform architecture assessment](architecture/platform-assessment.md) | What already works well, the risks worth checking first, and ways to make Fanfare easier to change. |
 | [Architecture roadmap](architecture/roadmap.md) | Proposed engineering checks and improvements based on the trunk assessment. |
 | [Worked decisions](architecture/decisions.md) | Situations to try together if a draft song or control proposal is taken up. |
@@ -25,6 +26,7 @@ The assessment is evidence about upstream trunk. The draft specs and worked deci
 ## Maintain the manual
 
 - Each numbered spec owns one contract in its own file. Refer to that file by ID and link when another spec, a change description or a test depends on it. Keep the ID stable if the title changes.
+- Each current contract has its own file. Link to the owning contract when a workflow crosses components. Update it when evidence from a source change or a reproduction changes what people can rely on. [Current contract maintenance](specs/current/README.md#use-and-maintain-these-contracts)
 - Each spec records its status and acceptance examples. **MUST** describes a rule for implementation. In a draft it remains a proposed rule. Once a decision is agreed, update the owning spec and record the reasoning and effect on existing songs, settings, or controls.
 - Keep the roadmap focused on sequencing and migration. Link it to the specs for behavior. Keep new source investigation in the architecture review and pin source references to the revision actually inspected.
 - When a requirement changes, update affected acceptance examples and follow the spec's related links. Check current entry points, legacy data and any applicable real-time constraints. Link to any remaining decision instead of duplicating the rule.

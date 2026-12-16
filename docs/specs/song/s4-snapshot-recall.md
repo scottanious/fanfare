@@ -1,6 +1,6 @@
 # S4. Switching between sections of a song
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Snapshot recall](../current/song/snapshots.md)
 
 ## In a show or rehearsal
 

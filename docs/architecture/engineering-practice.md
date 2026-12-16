@@ -6,6 +6,8 @@ Suppose a change fixes the headphone fader in the desktop mixer. A useful review
 
 ## Make a change reviewable
 
+Before editing, identify the existing owner and the callers or stores that can change the same behavior. Include the relevant current contract in the review and update it where the evidence changes. [Current internal contracts](../specs/current/README.md)
+
 | A change touches | Evidence worth reviewing |
 | --- | --- |
 | A musician-facing operation | A link to its numbered spec or an explicit change to that spec, the owning operation, and a workflow showing the intended target and outcome on each supported entry point. Follow the spec's related links before introducing overlapping behavior. |

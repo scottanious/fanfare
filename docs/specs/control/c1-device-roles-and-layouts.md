@@ -1,6 +1,6 @@
 # C1. Which keyboard or controller does each job
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Stage Setup](../current/control/stage-setup.md)
 
 ## In a show or rehearsal
 

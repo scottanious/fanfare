@@ -1,6 +1,6 @@
 # S2. What carries over when you start a new song
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Song documents](../current/song/documents.md)
 
 ## In a show or rehearsal
 

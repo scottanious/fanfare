@@ -1,6 +1,6 @@
 # Architecture improvement roadmap
 
-[Software manual](../README.md) · [How upstream trunk works](current-state.md) · [Platform assessment](platform-assessment.md) · [Migration plan](migration-plan.md)
+[Software manual](../README.md) · [How upstream trunk works](current-state.md) · [Platform assessment](platform-assessment.md) · [Migration plan](migration-plan.md) · [Current internal contracts](../specs/current/README.md)
 
 The upstream [project roadmap](https://github.com/openrig-host/fanfare/blob/ba115287d23f9eddc8fbcab437d8e9a3d086f681/ROADMAP.md) sets product priorities. This document proposes engineering work that protects those priorities. Start where a performer can lose the current song, get an unexpected output, or believe something was saved when only part of it was. Verify those behaviors on trunk before choosing which improvement to implement. The results should help future feature work in any area of Fanfare.
 

@@ -1,6 +1,6 @@
 # P3. Charts and backing-track controls
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Charts and practice](../current/media/charts-and-practice.md)
 
 ## In a show or rehearsal
 

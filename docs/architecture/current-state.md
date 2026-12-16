@@ -1,6 +1,6 @@
 # How Fanfare works on upstream trunk
 
-[Software manual](../README.md) · [Live sound terms](terms.md) · [Platform assessment](platform-assessment.md)
+[Software manual](../README.md) · [Live sound terms](terms.md) · [Platform assessment](platform-assessment.md) · [Current internal contracts](../specs/current/README.md)
 
 Fanfare is a mixer for playing live. It accepts instruments, microphones and keyboards, sends separate mixes to the room and performers, and prepares the next song while the current one is available. The same app also supplies its own instruments and sounds, playback and recording, charts, a tablet remote, and release packages on two operating systems. This review follows how those parts fit together and where a change in one area can surprise someone using another.
 

@@ -1,6 +1,6 @@
 # C3. Which assignment wins when you use a control
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · MIDI ingress](../current/control/midi-ingress.md)
 
 ## In a show or rehearsal
 

@@ -1,6 +1,6 @@
 # P1. Songs in a setlist and songs on shortcuts
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Setlists and shortcuts](../current/song/setlist-and-preload.md)
 
 ## In a show or rehearsal
 

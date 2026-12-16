@@ -1,6 +1,6 @@
 # C4. Keeping controls responsive and existing assignments working
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · MIDI ingress](../current/control/midi-ingress.md)
 
 ## In a show or rehearsal
 

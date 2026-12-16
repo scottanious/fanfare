@@ -1,6 +1,6 @@
 # P4. Metronome, count-in, and who hears them
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Click and clock](../current/media/click-and-clock.md)
 
 ## In a show or rehearsal
 

@@ -2,6 +2,8 @@
 
 These specs explain what happens when you connect a controller, choose an assignment, or adjust sound during a performance. Each starts with an example you can review without knowing the MIDI or audio details.
 
+The numbered specs are proposals. For Stage Setup, MIDI dispatch, strip assignments and Tablet HUD behavior as implemented on trunk, start with the [current internal contracts](../current/README.md#find-the-contract).
+
 [Software manual](../../README.md) · [Live sound terms](../../architecture/terms.md) · [Open decisions](../../architecture/decisions.md) · [Architecture roadmap](../../architecture/roadmap.md)
 
 - [C1. Which keyboard or controller does each job](c1-device-roles-and-layouts.md)

@@ -1,6 +1,6 @@
 # P5. What the screen and tablet say is happening
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Tablet HUD status](../current/control/tablet-hud.md)
 
 ## In a show or rehearsal
 

@@ -1,6 +1,6 @@
 # S1. Switching songs during a show
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Song transition](../current/song/transition.md)
 
 ## In a show or rehearsal
 

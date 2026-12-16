@@ -1,6 +1,6 @@
 # C5. Audience and headphone mix controls
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Mixer and outputs](../current/audio/mix-and-outputs.md)
 
 ## In a show or rehearsal
 

@@ -1,6 +1,6 @@
 # P2. Where Next takes you
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md)
+**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Navigation and preload](../current/song/setlist-and-preload.md)
 
 ## In a show or rehearsal
 
