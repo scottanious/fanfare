@@ -2,7 +2,7 @@
 
 [Software manual](../README.md) · [Live sound terms](terms.md) · [What Fanfare does today](current-state.md)
 
-Start with the situation you can picture onstage. Describe what you expect to hear or see after the action. The suggested trials give us something concrete to try together. All six decisions are open. The technical links lead to the draft rules and tests that would change once the behavior is agreed.
+These are worked decisions for the draft song and control specs. Take up an example if that workflow becomes a priority. Start with the situation you can picture onstage and describe what you expect to hear or see. All six choices remain open. For the project-wide engineering risks and what's already on trunk, start with the [platform assessment](platform-assessment.md).
 
 <a id="d1-mixer-addressing-and-live-adjustments"></a>
 
@@ -22,7 +22,7 @@ You have just played the second song in a set. Someone requests an encore, so yo
 
 A separate **Play Next** action could let you insert one request and then return to the show order. Decide whether that is a workflow people need, whether the numbered shortcut bank still serves a purpose, and what the operator should see when the next file is missing or its row has been removed.
 
-**Try first.** Start with the proposal from the integration build: a direct song load leaves your place in the setlist intact. Try it with one song that appears twice and an encore loaded from the Library. Check which song Next Up shows before and after the encore. [P1](../specs/song/p1-setlist-and-shortcut-identity.md) · [P2](../specs/song/p2-navigation-and-readiness.md)
+**Try first.** Check what trunk does with a song that appears twice and an encore loaded from the Library. Compare that with the draft option in which a direct song load leaves your place intact. Check which song Next Up shows before and after the encore. [P1](../specs/song/p1-setlist-and-shortcut-identity.md) · [P2](../specs/song/p2-navigation-and-readiness.md)
 
 <a id="d3-practice-timing"></a>
 
@@ -54,11 +54,11 @@ The choice is whether to preserve that combined action or require a separate **S
 
 ## D5. Can a song section change a shared sound setting?
 
-Several songs use the same vocal channel preset, so you can adjust microphone tone in one place. A saved Chorus snapshot has different tone settings for that vocal channel. When you switch to Chorus, should it keep using the shared preset? Or should Chorus be able to store a deliberate exception just for that section?
+Suppose we add a way for several songs to stay linked to the same vocal preset so you can adjust microphone tone in one place. A saved Chorus snapshot has different tone settings for that channel. When you switch to Chorus, should it keep using the shared preset? Or should Chorus be able to store a deliberate exception just for that section?
 
 Keeping the shared setting makes one adjustment apply wherever the preset is used. Allowing an exception gives sections more flexibility, and the app needs to make clear which setting wins. If exceptions are allowed, decide what a later edit to the preset does to settings the Chorus did or did not change.
 
-**Try first.** Link one vocal preset to a song with two existing snapshots, change the preset, then switch snapshots. Keep the linked setting in effect during the initial migration, as in the reviewed integration code. [S4](../specs/song/s4-snapshot-recall.md) · [S5](../specs/song/s5-shared-processing-and-prepared-dependencies.md)
+**Try first if this is picked up.** In a trial build, link one vocal preset to a song with two snapshots, change the preset, then switch snapshots. Start with the option where the linked setting stays in effect and listen for places where a deliberate section-specific exception would help. [S4](../specs/song/s4-snapshot-recall.md) · [S5](../specs/song/s5-shared-processing-and-prepared-dependencies.md)
 
 <a id="d6-backing-and-break-transport-boundaries"></a>
 

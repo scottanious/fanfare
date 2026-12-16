@@ -4,7 +4,7 @@
 
 ## In a show or rehearsal
 
-A group of songs uses a shared vocal preset. You update its tone for a particular microphone and change one setting just for a particular song. Saving that song should keep both its link to the shared preset and the change that belongs to the song. If the preset file is missing, the app should tell you and use the available fallback. A song should come up with the same settings whether you open it directly or Fanfare gets it ready ahead of time.
+Suppose several songs can stay linked to a shared vocal preset. You update its tone for a particular microphone and change one setting just for a particular song. Saving that song should keep both its link to the shared preset and the change that belongs to the song. If the preset file is missing, the app should tell you and use the available fallback. A song should come up with the same settings whether you open it directly or Fanfare gets it ready ahead of time.
 
 ## Implementation rules
 

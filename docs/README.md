@@ -4,13 +4,13 @@ Use this manual to agree on what should happen when someone plays a show, then g
 
 | Start here | What it covers |
 | --- | --- |
-| [Open decisions](architecture/decisions.md) | Situations to try together and choices about what Fanfare should do. |
+| [How upstream trunk works](architecture/current-state.md) | The current application across live audio, instruments, files, remote, devices and releases. |
+| [Platform architecture assessment](architecture/platform-assessment.md) | What already works well, the risks worth checking first, and ways to make Fanfare easier to change. |
+| [Architecture roadmap](architecture/roadmap.md) | Proposed engineering checks and improvements based on the trunk assessment. |
+| [Worked decisions](architecture/decisions.md) | Situations to try together if a draft song or control proposal is taken up. |
 | [Live sound and Fanfare terms](architecture/terms.md) | What you hear or operate when the manual talks about a monitor mix, snapshot, click, or other live sound term. |
 | [Song specs](specs/song/README.md) | What happens when you open, save, or switch songs, work through a set, or practice with a chart and track. |
 | [Control specs](specs/control/README.md) | What should happen when you change keyboards, assign a knob, or adjust a mix. |
-| [Architecture review](architecture/current-state.md) | Observed behavior and source evidence for gig setup, song recall, setlists and practice. |
-| [Platform architecture assessment](architecture/platform-assessment.md) | Reusable design, lifecycle boundaries, real-time constraints and the parts of the platform that limit ongoing development. |
-| [Architecture roadmap](architecture/roadmap.md) | Proposed ownership boundaries and the order in which to harmonize existing paths. |
 | [Agent-assisted migration plan](architecture/migration-plan.md) | Implementation slices, agent handoffs, compatibility and rehearsals that keep the current workflows usable. |
 | [Development and verification](architecture/engineering-practice.md) | Review evidence, test coverage, generated assets and release checks for ongoing changes. |
 
@@ -19,6 +19,8 @@ Use this manual to agree on what should happen when someone plays a show, then g
 1. Pick the rehearsal or show example. Say what the performer does, what they should hear or see, and what should happen if something goes wrong.
 2. Check whether the example matches the intended way to use Fanfare. If two workflows are reasonable, record the choice and the reason in the [decision register](architecture/decisions.md). **Draft** marks a proposal. The [architecture review](architecture/current-state.md) describes behavior observed in the code.
 3. Bring the agreed result into the numbered spec and its acceptance example. Developers and agents use the implementation rules to check details such as which setting is saved or what happens when two devices send the same message.
+
+The assessment is evidence about upstream trunk. The draft specs and worked decisions are examples of how to describe a proposed change. The project's own roadmap and review determine what work to take up.
 
 ## Maintain the manual
 
