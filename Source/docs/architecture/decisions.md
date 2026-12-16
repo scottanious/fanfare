@@ -2,7 +2,7 @@
 
 [Software manual](../README.md) · [Live sound terms](terms.md) · [What Fanfare does today](current-state.md)
 
-These are worked decisions for the draft song and control specs. Take up an example if that workflow becomes a priority. Start with the situation you can picture onstage and describe what you expect to hear or see. All six choices remain open. For the project-wide engineering risks and what's already on trunk, start with the [platform assessment](platform-assessment.md).
+These are open decisions for the draft song and control specs. Take up an example if that workflow becomes a priority. Start with the situation you can picture onstage and describe what you expect to hear or see. Record the chosen outcome and the slice it applies to when a decision is made. For project-wide engineering risks and current evidence, start with the [platform assessment](platform-assessment.md).
 
 <a id="d1-mixer-addressing-and-live-adjustments"></a>
 
@@ -40,6 +40,8 @@ You open a chart, start the backing track, and turn on the metronome in your hea
 
 If we add an option to follow the track, decide whether it is saved with the song, remembered as a practice preference, or used only until the song changes. Also decide how it should behave when you slow the track down, loop a passage, or use an external device for timing. Turning a PDF page would need a separate, deliberate link to a place in the recording.
 
+Decide separately who should hear the click when the usual monitor outputs are missing. Today the software click can fall back to the audience mix, while the backing player's split cue and count-in go to the monitor mix. Keep those signal paths separate in the rehearsal. [Current click and cue routing](../specs/current/media/click-and-clock.md)
+
 **Try first.** Operate Play and Click separately on a chart where the song's metronome and the backing track's count-in use different speeds or beat groupings. Try jumping back ten seconds. Describe whether matching speed is enough or the ticks need to land on the recorded beats. [P4](../specs/song/p4-click-cue-count-in-and-timing.md)
 
 <a id="d4-song-and-snapshot-capture"></a>
@@ -71,3 +73,15 @@ The backing recording starts with eight seconds of material you usually skip. Yo
 Break music is a separate case. When the band is returning from intermission, should opening the next song let break music continue until someone stops it, fade it automatically, or stop it immediately? Continuing allows you to get the next song ready while the break music plays. Automatic stopping is useful if choosing the song also means the performance is about to begin.
 
 **Try first.** Run Start, Fade Stop, and Play from the player, Notepad, and any assigned controller or remote command. Test loading a song while break music plays. Record the existing results before choosing one expected behavior for each operation. [P3](../specs/song/p3-chart-and-backing-targets.md)
+
+## D7. What should stop or carry over when a song changes?
+
+You have the click running and a chart and backing track open. First choose New Song, then repeat the setup and recall a different saved song. Decide which controls should keep working, which transport should stop, and what should be blank or taken from the new song. For New Song, decide when to prompt before discarding authored work, such as chart notes or a saved mix change. Cover break music separately in D6.
+
+**Try first.** Compare New Song, ordinary recall and startup reopen with a running click, a paused track and edited notes. Include an empty plug-in rack with changed notes. Record what is playing, what is displayed and what Save or reopen keeps. [Current New Song](../specs/current/song/new-song.md) · [Current song files](../specs/current/song/documents.md) · [Current clock](../specs/current/media/click-and-clock.md) · [S2](../specs/song/s2-live-state-and-new-song.md)
+
+## D8. What should happen when a controller is missing?
+
+You open a two-keyboard song on a smaller rig and the Upper Keys device is missing. Fanfare can currently let MIDI from another enabled port reach a strip when its role can't be resolved. Decide whether an existing setup should keep that fallback and what a newly assigned role should do. Also decide what the player should see if more than one connected port matches the saved name.
+
+**Try first.** Open a copied song with separate Main Keys and Upper Keys assignments, remove the second keyboard, and play each connected device. Compare that with a setup where you deliberately reassign the missing role. Include a held chord or pedal during the change. [Current Stage Setup](../specs/current/control/stage-setup.md) · [Held notes and sustain](../specs/current/audio/notes-and-sustain.md) · [C1](../specs/control/c1-device-roles-and-layouts.md)

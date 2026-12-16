@@ -4,7 +4,7 @@
 
 Start here when changing Fanfare's internals. Each page names the code that owns the behavior, the other parts that rely on it, and what to check when the behavior changes. A useful first question is where the change has to take effect. A fader may move on screen, an audio level may change in the room, and a song file may retain the value. Each result has a different point of verification.
 
-These are observations from a source review of upstream trunk at [`ba11528`](https://github.com/openrig-host/fanfare/commit/ba115287d23f9eddc8fbcab437d8e9a3d086f681). The verification sections describe checks to run when touching a contract. Some pages document gaps in the existing behavior. The draft [song specs](../song/README.md) and [control specs](../control/README.md) carry proposed requirements and musician-facing acceptance examples.
+These are observations from a source review of upstream trunk at [`ba11528`](https://github.com/openrig-host/fanfare/commit/ba115287d23f9eddc8fbcab437d8e9a3d086f681). The verification sections describe checks to run when touching a contract. Some pages document gaps in the existing behavior. For a proposed change, the migration plan links the observed behavior to the numbered draft, the first step and any open decision. [Proposal map](../../architecture/migration-plan.md#where-the-draft-proposals-fit) · [Draft song specs](../song/README.md) · [Draft control specs](../control/README.md)
 
 ## Find the contract
 

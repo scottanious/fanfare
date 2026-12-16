@@ -17,7 +17,7 @@ You want the audience to hear the backing recording and the band to hear the cou
 - Backing count-in MUST declare which clock and meter it uses. Legacy songs with a track-local count-in preserve the existing track-tempo or 120 BPM and four-beat behavior through compatibility. A new synchronized mode, if selected, MUST specify beat origin, meter, downbeat, resume and seek resynchronization, variable tempo handling and behavior when external clock conflicts. A PDF page has no implied time. Page or section cues require an explicit authoring reference.
 - Backing split cue and count-in MUST stay on the appropriate monitoring route. Software click can be sent to FOH only according to the effective Stage Setup output policy. If a two-output setup cannot provide an independent IEM feed, signal that state and use only the declared fallback. FOH playback of the backing track and FOH routing of its cue are separate decisions.
 
-**Open decisions** [D3 practice timing](../../architecture/decisions.md#d3-should-the-metronome-follow-the-backing-track)
+**Open decisions** [D3 timing and audience fallback](../../architecture/decisions.md#d3-should-the-metronome-follow-the-backing-track) · [D7 transport state on song change](../../architecture/decisions.md#d7-what-should-stop-or-carry-over-when-a-song-changes)
 
 ## Proposed acceptance examples
 

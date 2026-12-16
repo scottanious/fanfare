@@ -8,7 +8,7 @@ At home the piano sound and the organ sound might use one keyboard. At a gig you
 
 ## Current behavior and migration starting point
 
-[Stage Setup](../current/control/stage-setup.md) and [Controller layouts](../current/control/controller-layouts.md) show the name-based role mapping, unresolved-role fallback and global controller profile. Compare one- and two-keyboard setups before changing fallback or building independent layouts. New routing must preserve supported legacy behavior until the replacement is explicit.
+[Stage Setup](../current/control/stage-setup.md) and [Controller layouts](../current/control/controller-layouts.md) show the name-based role mapping, unresolved-role fallback and global controller profile. Compare one- and two-keyboard setups before changing fallback or building independent layouts. Choose [D8](../../architecture/decisions.md#d8-what-should-happen-when-a-controller-is-missing) before adopting the proposed default for an unassigned role.
 
 ## Proposed rules
 

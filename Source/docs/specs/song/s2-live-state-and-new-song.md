@@ -8,7 +8,7 @@ You have a chart open, a track paused halfway through, and a fader assignment th
 
 ## Current behavior and migration starting point
 
-[New Song and rack reset](../current/song/new-song.md) documents the existing occupied-rack prompt and the separate reset path. [Click and clock](../current/media/click-and-clock.md) describes tempo and click state on file recall. First capture what reset and recall each keep, including chart, transport, mix and bindings. Agree the reset and capture policy before replacing those behaviors.
+[New Song and rack reset](../current/song/new-song.md) documents the existing occupied-rack prompt and the separate reset path. [Click and clock](../current/media/click-and-clock.md) describes tempo and click state on file recall. First capture what reset and recall each keep, including chart, transport, mix and bindings. The draft below is one candidate for [D7](../../architecture/decisions.md#d7-what-should-stop-or-carry-over-when-a-song-changes).
 
 ## Proposed rules
 
