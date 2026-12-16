@@ -20,6 +20,7 @@ These are observations from a source review of upstream trunk at [`ba11528`](htt
 | | [Held notes, sustain and panic](audio/notes-and-sustain.md) | Kept notes, release messages, sustain and bypass through a transition |
 | | [Recording and take audition](audio/recording.md) | What the file captures, writer completion and where takes play back |
 | Song and show | [Song and strip documents](song/documents.md) | File formats, old songs, Save and history |
+| | [New Song and rack reset](song/new-song.md) | Discard confirmation, clearing the rack and switching to an untitled song |
 | | [Song transition](song/transition.md) | Preparing, applying or cancelling a song and publishing the result |
 | | [Snapshots](song/snapshots.md) | What a scene changes in the loaded song and how it is selected |
 | | [Setlist navigation, shortcuts and preload](song/setlist-and-preload.md) | Set position, top buttons, Next and background preparation |
@@ -41,5 +42,5 @@ These are observations from a source review of upstream trunk at [`ba11528`](htt
 
 1. Start from the normal entry point. Follow it through the existing owner, the durable or live state it changes, and the code that reports the result. For a hardware fader, start with [MIDI input](control/midi-ingress.md), then [strip assignments](control/strip-midi-assignments.md) and [mixer outputs](audio/mix-and-outputs.md). Check [song saving](song/documents.md) if the value should persist.
 2. Search for other callers and writers before adding a path. If the same operation intentionally behaves differently in two places, record both and the reason. Reuse existing ownership where it can satisfy the behavior, and record any new ownership in the relevant contract.
-3. When changing a documented rule, update its owning page alongside the change. Link to the other contracts it affects. Cite the source revision actually inspected and record the evidence for the changed behavior. Refresh pages on the evidence available for each contract.
+3. When changing behavior or changing what another component can rely on, update the owning page alongside the code. Link the affected contracts and the verification result where available. Keep unchanged observations tied to the revision inspected. For a pending patch, cite the new source path and symbol with the code review as evidence. Add a stable source link after the change lands. Move only the facts verified on the new revision.
 4. Where results can disagree, test the handoff on both sides. A completed song request can disagree with the playing rack, and a stored sample can disagree with the install record. Preserve observed gaps as findings until a supported behavior is agreed and verified. [Song transition](song/transition.md) · [Sound Library installation](sounds/library-install.md)

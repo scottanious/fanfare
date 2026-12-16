@@ -1,12 +1,16 @@
 # C5. Audience and headphone mix controls
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Mixer and outputs](../current/audio/mix-and-outputs.md)
+**Status** Draft proposal · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [Current contract](../current/audio/mix-and-outputs.md)
 
 ## In a show or rehearsal
 
 The band asks for more keyboard in their headphones while the audience mix sounds right. You should be able to change the keyboard's monitor level without changing what the audience hears. Fanfare also has IEM trim, an extra adjustment applied to that monitor level. The fader and trim should keep their separate meanings on the desktop, hardware controller, and tablet. The older tablet operation stays usable as a trim control during migration.
 
-## Implementation rules
+## Current behavior and migration starting point
+
+[Mixer outputs](../current/audio/mix-and-outputs.md) records how desktop linking, strip Learn and the legacy tablet fields actually affect mix values. Compare them with a single strip before selecting a common operation. Keep old tablet trim and bus-enable behavior and consider file round trips separately in S3.
+
+## Proposed rules
 
 - FOH base level, IEM base level, IEM trim, bus enable, strip mute, solo and master level are distinct controls. Use explicit internal names and preserve their scaling and target in desktop, MIDI and remote. IEM trim multiplies IEM base level for that strip. An IEM base fader change MUST leave trim as it was. Strip mute and bus enable MUST retain their own documented effects, including any soft drain needed for held notes.
 - Fader linking MUST be a declared operation or mode. When active it defines how a move changes both bases. A caller executing a single independent mix action MUST get the same outcome regardless of source. During migration characterize old UI-link and MIDI behavior before bringing the adapters into agreement.
@@ -16,7 +20,7 @@ The band asks for more keyboard in their headphones while the audience mix sound
 
 **Open decisions** [D1 live mix lifetime and shared fader targets](../../architecture/decisions.md#d1-what-should-a-physical-fader-follow)
 
-## Acceptance examples
+## Proposed acceptance examples
 
 | Given | Action | Expected result |
 | --- | --- | --- |

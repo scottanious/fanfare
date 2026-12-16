@@ -4,13 +4,20 @@
 
 Suppose a change fixes the headphone fader in the desktop mixer. A useful review also asks what happens when you use a hardware fader, open the tablet controls, or save and reopen the song. Start by agreeing on what the performer should experience, then ask for the smallest checks that show the change works wherever it applies. Use the same evidence for human and agent-assisted changes.
 
-## Make a change reviewable
+## Before and after an internal change
 
-Before editing, identify the existing owner and the callers or stores that can change the same behavior. Include the relevant current contract in the review and update it where the evidence changes. [Current internal contracts](../specs/current/README.md)
+1. **Read the current contract before editing.** Verify it against the working revision. Trace normal entry points through the existing owner to the saved or live result, including legacy callers, asynchronous work and failure. When a document and the code disagree, record the discrepancy and verify the reachable behavior before treating it as a requirement.
+2. **Name the selected behavior.** Link any draft and decision that informs the change. Use the agreed rule for this slice. A change that carries an existing rule to a second caller may need only a parity example. A change that would alter a musician's workflow, file interpretation or output needs an explicit intended outcome.
+3. **Update the contract with the change.** Edit the owning current page when callers can observe a new behavior or depend on a different owner, state, timing, failure result or compatibility rule. If the manual has no appropriate page, add a focused contract to the index. Record what now applies, what legacy behavior is still supported and what was verified. A behavior-preserving change can cite the existing contract and say how parity was checked.
+4. **Review the handoff.** Link the current contract, the adopted part of a proposal if applicable, the source change and the check at the actual consumer. Record any environment that still needs verification. Use source paths and symbols for a pending patch, then pin stable references to the landed evidence when available.
+
+For example, a change to the old Tablet HUD monitor fader starts at the current mixer and remote contracts. The current wire operation writes trim. A proposed base-level action needs its own explicit effect, parity through the participating callers and a fixture for the old operation. Record the two effects in the owning contract when the new action ships. [Mixer](../specs/current/audio/mix-and-outputs.md) · [Tablet HUD](../specs/current/control/tablet-hud.md) · [C5](../specs/control/c5-mixer-semantics.md)
+
+## Make a change reviewable
 
 | A change touches | Evidence worth reviewing |
 | --- | --- |
-| A musician-facing operation | A link to its numbered spec or an explicit change to that spec, the owning operation, and a workflow showing the intended target and outcome on each supported entry point. Follow the spec's related links before introducing overlapping behavior. |
+| A musician-facing operation | The current contract, the agreed behavior for the slice, and a workflow showing the intended target and outcome on each affected entry point. Link to an applicable numbered spec if it informs the change. |
 | Persisted data or compatibility | An old input fixture and the expected normalized result, plus a live save/reopen check. Record the meaning of absent, explicit default, disable and unresolved where relevant. For selected fields, verify the fixture through the other supported formats such as strip export. A codec round trip alone cannot detect a field omitted by both encoder and decoder. |
 | Runtime or concurrency | The owning thread, how other threads receive values, where cancellation stops taking effect, and who releases resources. Use controlled scheduling points to exercise failure or replacement while the action is pending. A successful demo and a timeout log address different questions. |
 | Public runtime interface | A compatibility case for each affected surface. Keep an old Tablet HUD payload or binding reachable while a replacement is introduced. Verify what changes in the engine in addition to the response payload. |

@@ -22,6 +22,8 @@ You have just played the second song in a set. Someone requests an encore, so yo
 
 A separate **Play Next** action could let you insert one request and then return to the show order. Decide whether that is a workflow people need, whether the numbered shortcut bank still serves a purpose, and what the operator should see when the next file is missing or its row has been removed.
 
+The current Next button steps one row, while Next Up and preload can skip a missing file and wrap. Agree whether Next should stop at the missing row or skip it, and whether the show ends or wraps after the last entry. The existing Tablet HUD Queue Song action appends to the setlist. [Current setlist contract](../specs/current/song/setlist-and-preload.md)
+
 **Try first.** Check what trunk does with a song that appears twice and an encore loaded from the Library. Compare that with the draft option in which a direct song load leaves your place intact. Check which song Next Up shows before and after the encore. [P1](../specs/song/p1-setlist-and-shortcut-identity.md) · [P2](../specs/song/p2-navigation-and-readiness.md)
 
 <a id="d3-practice-timing"></a>
@@ -48,7 +50,7 @@ You recall the Chorus snapshot, turn up the organ, and press **Save Song**. When
 
 The choice is whether to preserve that combined action or require a separate **Save Snapshot**. The combined action is quick. Separate actions make it easier to save the song's starting sound without accidentally changing a section of the performance. Also decide which snapshot, if any, should be shown as applied when the song opens.
 
-**Try first.** Save and reopen a copy of a song with two snapshots, then switch between them. Keep the existing capture policy while fixing the separate issue of headphone levels being lost on reopen. [Observed save and recall behavior](current-state.md#3-recall-a-song-or-snapshot-during-a-set) · [S3](../specs/song/s3-song-save-and-schema.md) · [S4](../specs/song/s4-snapshot-recall.md)
+**Try first.** Save and reopen a copy of a song with two snapshots, then switch between them. If independent headphone levels are fixed first, keep the existing capture policy for that slice. [Observed save behavior](../specs/current/song/documents.md) · [Observed snapshot behavior](../specs/current/song/snapshots.md) · [S3](../specs/song/s3-song-save-and-schema.md) · [S4](../specs/song/s4-snapshot-recall.md)
 
 <a id="d5-snapshot-and-linked-processing"></a>
 

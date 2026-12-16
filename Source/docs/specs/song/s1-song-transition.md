@@ -1,12 +1,16 @@
 # S1. Switching songs during a show
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Song transition](../current/song/transition.md)
+**Status** Draft proposal · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [Current contract](../current/song/transition.md)
 
 ## In a show or rehearsal
 
 Song A is open and you press Next to load Song B. Until B is ready, the app should show A as the current song and keep A available for an ordinary recall. If the switch succeeds, the displayed song, the sound, and the controls should all move to B together. If the switch fails, report which song is actually available and keep your place in the set. Some plug-ins require the existing Clean Slate option to clear the old setup early. In that case, the app needs to tell you if A is no longer playable.
 
-## Implementation rules
+## Current behavior and migration starting point
+
+[Song transition](../current/song/transition.md) documents the quiet-window result gap and the label and startup-reopen writes that can happen before apply. Begin by making one normal recall report what the existing engine did, including the early Clean Slate path. Request identities and a consistent dependency revision are later parts of this proposal.
+
+## Proposed rules
 
 A **song document** is the saved arrangement. A **prepared song** is a particular document revision with resolved references, routing, applicable overrides, dependencies and any staged plug-ins. A **song instance** is one committed activation in the live engine. Two recalls of the same file create distinct instances.
 
@@ -25,7 +29,7 @@ Reference seams are the apply result in `FanfareEngine`, completion in `RigTrans
 | Cancelled or failed before mutation | Keep the previous live instance as the current song. | Previous song, cursor and bindings stay aligned. Show the request outcome and reason. |
 | Failed after unavoidable destructive preparation | Invalidate the previous live instance if its graph is unavailable. Keep the last committed document and show cursor as recovery references. | The engine and surfaces show the actual availability and a recovery path. Neither song receives spurious On Load MIDI. |
 
-## Acceptance examples
+## Proposed acceptance examples
 
 | Given | Action | Expected result |
 | --- | --- | --- |

@@ -1,12 +1,16 @@
 # C3. Which assignment wins when you use a control
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · MIDI ingress](../current/control/midi-ingress.md)
+**Status** Draft proposal · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [Current contract](../current/control/midi-ingress.md)
 
 ## In a show or rehearsal
 
 A knob normally changes the headphone level, but in one song you want a different knob to do that job. You should be able to see which one works in that song. If the keyboard and mixer controller both send CC16, only the device assigned to the headphone level should change it. If you hold a pad while switching setups, releasing it should finish the original action safely.
 
-## Implementation rules
+## Current behavior and migration starting point
+
+[MIDI ingress](../current/control/midi-ingress.md) and [Strip MIDI assignments](../current/control/strip-midi-assignments.md) document present precedence and consumption. Stage Setup conditions input, and app and song mappings live in separate stores. Record the winner, forwarded message and release behavior for one existing command before changing its lookup.
+
+## Proposed rules
 
 1. Each action MUST declare its eligible scopes. For a target eligible in several scopes, the proposed order is song exception or explicit disable, current Stage Setup default, then explicitly eligible app fallback. A disable suppresses the effective binding for that target in that context. An absent override signals inheritance. An override with an unavailable source stays visible and inactive. The default for host performance commands is to avoid unexpected fallthrough from such an override. An intentional fallback can be declared and shown.
 2. Scope priority for a given target and collision handling across targets are separate rules. Resolve both against the current effective context. New host bindings that make the same device/gesture drive two unrelated commands MUST be rejected or explicitly resolved before activation. Intentional fan-out requires an explicit route. Existing ambiguous assignments can retain a known compatibility winner with a diagnostic until the musician makes a choice. A source that is unavailable or a target that rejects the action MUST have a defined routing outcome. Iteration order must never be the policy.
@@ -26,7 +30,7 @@ A knob normally changes the headphone level, but in one song you want a differen
 
 For example, mapping nanoKONTROL Knob 1 to a numbered IEM base fader resolves the control surface endpoint, its raw CC16 in the selected hardware mode, the IEM base-level action and the mixer position on the committed song. The stored target is still that position after song recall. A mixer command that targets a particular organ strip in the song resolves to that strip's current position and becomes unresolved if the strip was removed. These cases converge only at the engine setter.
 
-## Acceptance examples
+## Proposed acceptance examples
 
 | Given | Action | Expected result |
 | --- | --- | --- |

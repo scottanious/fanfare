@@ -2,7 +2,7 @@
 
 Start with the thing you are trying to do. Each spec first describes what a performer would notice and then gives the rules and examples used to verify it.
 
-The numbered specs are proposals. For song load, save, snapshots, setlists, charts and playback as implemented on trunk, start with the [current internal contracts](../current/README.md#find-the-contract).
+The numbered specs are proposals. Each describes the current behavior it starts from, changes it would make, and examples to check after those changes are adopted. For song load, save, snapshots, setlists, charts and playback as implemented on trunk, start with the [current internal contracts](../current/README.md#find-the-contract).
 
 [Software manual](../../README.md) · [Live sound terms](../../architecture/terms.md) · [Open decisions](../../architecture/decisions.md) · [Architecture roadmap](../../architecture/roadmap.md)
 

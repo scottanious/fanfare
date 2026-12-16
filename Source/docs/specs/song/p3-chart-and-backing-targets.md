@@ -1,12 +1,16 @@
 # P3. Charts and backing-track controls
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Charts and practice](../current/media/charts-and-practice.md)
+**Status** Draft proposal · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [Current contract](../current/media/charts-and-practice.md)
 
 ## In a show or rehearsal
 
 You open a song's PDF chart in Gig Notepad and select one of its backing tracks to rehearse. Pressing Play or jumping back ten seconds should affect the selected track. A hardware button assigned to a specific other track keeps that assignment. If you switch songs or recordings, the old practice loop or a late Play command should never affect the newly selected recording. What Start and Fade Stop should do, and whether opening a song should stop break music, are open choices.
 
-## Implementation rules
+## Current behavior and migration starting point
+
+[Charts and practice](../current/media/charts-and-practice.md) and [Backing playback](../current/media/backing-playback.md) show the current Notepad picker, fixed-strip MIDI and the legacy break-player accessor. Start with one action on the same resolved backing deck. Keep the legacy targets and chart page persistence until the replacement and its compatibility are explicit.
+
+## Proposed rules
 
 A chart is an attachment to a song. A backing part is a song media assignment with an explicit playback destination in the rack. Gig Notepad is a surface for seeing the current song's chart and operating the chosen backing target. Chart, backing audio and a song's tempo can refer to the same arrangement. They retain independent runtime state unless an explicit sync mode ties them together.
 
@@ -20,7 +24,7 @@ A chart is an attachment to a song. A backing part is a song media assignment wi
 
 **Open decisions** [D6 backing and break transport boundaries](../../architecture/decisions.md#d6-where-should-playback-start-and-stop)
 
-## Acceptance examples
+## Proposed acceptance examples
 
 | Given | Action | Expected result |
 | --- | --- | --- |

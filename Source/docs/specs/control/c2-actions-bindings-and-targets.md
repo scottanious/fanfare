@@ -1,12 +1,16 @@
 # C2. What a button or fader controls
 
-**Status** Draft · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Strip MIDI assignments](../current/control/strip-midi-assignments.md)
+**Status** Draft proposal · [Control spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [Current contract](../current/control/strip-midi-assignments.md)
 
 ## In a show or rehearsal
 
 A fader can mean “change mixer channel 3” or “change the organ.” When the organ moves to channel 5, those two assignments deliberately behave differently. For any assignment, you should be able to see what it controls before you move it. The same command for the same target should have the same effect whether it comes from the screen, hardware, or tablet. Which kind of assignment to use for shared faders is still open.
 
-## Implementation rules
+## Current behavior and migration starting point
+
+[Strip MIDI assignments](../current/control/strip-midi-assignments.md) and [Mixer outputs](../current/audio/mix-and-outputs.md) show numeric targets and differences among desktop, MIDI and tablet. Share one existing action and target first. Stable song-object targets and a catalogue of new actions can follow once a real caller needs them.
+
+## Proposed rules
 
 An action has a stable identifier, value or trigger semantics, eligible target kinds, availability rules and an execution entry point. Bindings can refer to a rig mixer position, song object, setlist occurrence, device role, or an explicit contextual target such as the selected practice player. Names and numeric positions may be displayed together. An action identifier stays stable when its display name changes.
 
@@ -16,7 +20,7 @@ The first shared bindings may use fixed mixer positions, including an explicitly
 
 **Open decisions** [D1 shared fader targets](../../architecture/decisions.md#d1-what-should-a-physical-fader-follow)
 
-## Acceptance examples
+## Proposed acceptance examples
 
 | Given | Action | Expected result |
 | --- | --- | --- |

@@ -1,12 +1,16 @@
 # S4. Switching between sections of a song
 
-**Status** Draft · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [On trunk · Snapshot recall](../current/song/snapshots.md)
+**Status** Draft proposal · [Song spec index](README.md) · [Roadmap](../../architecture/roadmap.md) · [Live sound terms](../../architecture/terms.md) · [Current contract](../current/song/snapshots.md)
 
 ## In a show or rehearsal
 
-You're holding a keyboard chord as you switch from the Verse snapshot to Chorus. A snapshot recalls settings within the song that is already open, such as which sounds are enabled, what part of the keyboard plays them, and how loud they are. The new settings should take effect promptly and the held notes should release when you let go. The file keeps the detailed list of what can change. The decisions below cover whether a soundcheck adjustment or shared sound setting should carry through the switch.
+You're holding a keyboard chord as you switch from the Verse snapshot to Chorus. A snapshot recalls settings within the song that is already open, such as which sounds are enabled, what part of the keyboard plays them, and how loud they are. The new settings should take effect promptly and the held notes should release when you let go. The decisions below cover whether a soundcheck adjustment or shared sound setting should carry through the switch.
 
-## Implementation rules
+## Current behavior and migration starting point
+
+[Snapshots](../current/song/snapshots.md) describes index-based recall, saved selection and the existing MIDI and held-note behavior. Preserve those behaviors while verifying which fields restore. Introduce stable identity only with a caller that needs it. Linked DSP behavior in the second example applies only if the linked-preset feature is adopted and D5 is decided.
+
+## Proposed rules
 
 1. A snapshot MUST target the already loaded song and apply an explicit subset of its values to a compatible live graph. It MUST have an identity within that song independent of its current position if bindings can follow it across a move. The selection highlight MUST distinguish restored song settings from a snapshot actually applied.
 2. Preserve fast mixer and playing-state changes, soft bypass, held-note capture, sustain and release rescue. A snapshot may alter documented mix, ranges, layers or routing without instantiating an unrelated graph. Outgoing Snapshot MIDI runs only after the relevant recall, once per successful recall.
@@ -15,7 +19,7 @@ You're holding a keyboard chord as you switch from the Verse snapshot to Chorus.
 
 **Open decisions** [D1 live mix lifetime](../../architecture/decisions.md#d1-what-should-a-physical-fader-follow) · [D4 snapshot capture](../../architecture/decisions.md#d4-what-should-save-song-keep) · [D5 linked DSP precedence](../../architecture/decisions.md#d5-can-a-song-section-change-a-shared-sound-setting)
 
-## Acceptance examples
+## Proposed acceptance examples
 
 | Given | Action | Expected result |
 | --- | --- | --- |
