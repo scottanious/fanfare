@@ -1,3 +1,4 @@
+#include "StageMidiControlsEditor.h"
 // MainComponent_Menus.cpp - part of MainComponent (mechanical split, see
 // nov8mistral.md) Windows MMCSS for real-time audio thread priority
 #ifdef _WIN32
@@ -672,22 +673,17 @@ bool MainComponent::keyPressed(const juce::KeyPress &key,
     if (ThemeManager::isStudio() && rackSlotComponents.size() > 0) {
       if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey) {
         const int dir = (key == juce::KeyPress::rightKey) ? 1 : -1;
-        int cur = focusedStripIndex;
-        if (cur < 0)
-          cur = (dir > 0) ? 1 : 0;
-        else {
-          // Display order: 1..N-1, then 0
-          juce::Array<int> order;
-          for (int i = 1; i < rackSlotComponents.size(); ++i)
-            if (rackSlotComponents[i]->isVisible() &&
-                !rackSlotComponents[i]->isUnusedEmptyStrip())
-              order.add(i);
-          order.add(0);
-          int pos = order.indexOf(cur);
-          if (pos >= 0 && order.size() > 0)
-            cur = order[(pos + dir + order.size()) % order.size()];
-        }
-        setFocusedStrip(cur);
+        // Display order: 1..N-1, then 0
+        juce::Array<int> order;
+        for (int i = 1; i < rackSlotComponents.size(); ++i)
+          if (rackSlotComponents[i]->isVisible() &&
+              !rackSlotComponents[i]->isUnusedEmptyStrip())
+            order.add(i);
+        order.add(0);
+        const int pos = order.indexOf(focusedStripIndex);
+        const int next = pos < 0 ? (dir > 0 ? 0 : order.size() - 1)
+                                 : (pos + dir + order.size()) % order.size();
+        setFocusedStrip(order[next]);
         return true;
       }
       if (focusedStripIndex >= 0 &&
@@ -3050,6 +3046,44 @@ void MainComponent::showStageSetupsDialog() {
 
   cbs.activateSetup = [this](const Fanfare::StageSetupProfile &setup) {
     applyStageSetup(setup);
+  };
+
+  cbs.showMidiControls = [this](juce::Component& anchor) {
+    juce::Component::SafePointer<MainComponent> safe(this);
+    using Fanfare::StageControl;
+    Fanfare::StageMidiControlsEditor::Callbacks editor;
+    editor.stripLimit = [safe] { return safe == nullptr ? 1 : safe->engine.getActiveSlotLimit(); };
+    editor.stripName = [safe](int strip) { return safe == nullptr ? juce::String{} : safe->engine.getSlot(strip)->getName(); };
+    editor.songName = [safe] { return safe == nullptr ? juce::String{} : safe->currentRigFile.getFileNameWithoutExtension(); };
+    editor.legacy = [safe](StageControl action, int strip) {
+      if (safe == nullptr || strip < 0 || strip >= safe->engine.getActiveSlotLimit())
+        return -1;
+      const auto& slot = *safe->engine.getSlot(strip);
+      if (action == StageControl::foh) return slot.getFohCC();
+      if (action == StageControl::iem) return slot.getIemCC();
+      if (action == StageControl::mute) return slot.getMuteCC();
+      return -1;
+    };
+    editor.clearLegacy = [safe](StageControl action, int strip) {
+      if (safe == nullptr || strip < 0 || strip >= safe->engine.getActiveSlotLimit())
+        return;
+      auto& slot = *safe->engine.getSlot(strip);
+      if (action == StageControl::foh) slot.setFohCC(-1);
+      else if (action == StageControl::iem) slot.setIemCC(-1);
+      else if (action == StageControl::mute) slot.setMuteCC(-1);
+    };
+    editor.showMonitor = [safe] {
+      if (safe != nullptr)
+        safe->setSidebarContext(Fanfare::ToolRail::Midi);
+    };
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle = "Stage Setup MIDI Mappings";
+    options.dialogBackgroundColour = ThemeManager::get(Theme::Role::panel);
+    options.content.setOwned(new Fanfare::StageMidiControlsEditor(std::move(editor)));
+    options.componentToCentreAround = &anchor;
+    options.useNativeTitleBar = true;
+    options.resizable = true;
+    options.launchAsync()->setResizeLimits(690, 360, 1300, 900);
   };
 
   Fanfare::showStageSetupsWindow(std::move(cbs));

@@ -60,7 +60,7 @@ void MainComponent::setupSlotComponents() {
   rackViewport.setViewedComponent(&rackStripContainer, false);
   addStripColumn.owner = this;
   addStripColumn.setMouseCursor(juce::MouseCursor::PointingHandCursor);
-  addStripColumn.setTooltip(TR_ID("tooltip:ccf321de", "Add another mixer strip (right-click to hide empty trailing strips)"));
+  addStripColumn.setTooltip(TR_ID("tooltip:strip_visibility", "Right-click for strip visibility options."));
   rackStripContainer.addAndMakeVisible(addStripColumn);
   engine.setActiveSlotLimit(visibleChannelStrips + 1);
   rackViewport.setScrollBarsShown(false, false);
@@ -113,17 +113,16 @@ void MainComponent::setupSlotComponents() {
       for (auto *c : rackSlotComponents) {
         c->updateOutputSelector();
       }
+      resized();
     };
 
     // Populate Input Selector
     auto &selector = comp->getInputSelector();
-    selector.clear();
+    selector.clear(juce::dontSendNotification);
     for (const auto &item : inputItems) {
       selector.addItem(item.first, item.second);
     }
-    const int hwIdx = slot->getInputChannelIndex();
-    const int initId = (hwIdx < 0) ? 1 : (slot->isInputStereo() ? (1002 + hwIdx) : (2 + hwIdx));
-    selector.setSelectedId(initId, juce::dontSendNotification);
+    comp->updateInputSelector();
 
     // Specialized modes
     bool isMonitorIn = (i == 0); // First slot is Monitor In
@@ -1331,38 +1330,42 @@ void MainComponent::setupSlotComponents() {
       loadStripOrMultiAt(i, file);
     };
 
-    comp->onClearStrip = [this, i] {
-      auto *slot = engine.getSlot(i);
-      if (slot == nullptr)
-        return;
+    comp->onClearStrip = [this, i](bool removeStrip) {
+      const auto title = removeStrip ? TR_ID("menu:clear_rack_strip", "Clear Strip")
+                                     : TR_ID("menu:clear_strip_plugins", "Clear Plug-ins");
       juce::Component::SafePointer<MainComponent> safeThis(this);
       juce::AlertWindow::showAsync(
           juce::MessageBoxOptions()
               .withIconType(juce::MessageBoxIconType::WarningIcon)
-              .withTitle("Clear Strip?")
-              .withMessage("Unload every plugin and MIDI mapping from \"" +
-                           slot->getName() +
-                           "\"?\n\nThe strip name and colour are kept. This "
-                           "cannot be undone.")
-              .withButton("Clear Strip")
+              .withTitle(title + "?")
+              .withMessage(removeStrip
+                  ? TR_ID("dialog:clear_rack_strip", "Remove this strip and its sounds, media, routing and song MIDI mappings?")
+                  : TR_ID("dialog:clear_strip_plugins", "Unload the plug-in chain and clear its parameter mappings? The strip stays available."))
+              .withButton(title)
               .withButton("Cancel"),
-          [safeThis, i](int result) {
+          [safeThis, i, removeStrip](int result) {
             if (safeThis == nullptr || result != 1)
               return;
-            if (auto *s = safeThis->engine.getSlot(i))
-              safeThis->closePluginWindowsForSlot(s);
-            safeThis->engine.clearSlotChain(i);
-            if (auto *s = safeThis->engine.getSlot(i)) {
-              s->clearAllCCMappings();
-              s->clearAllCCPassthroughs();
+            const auto clear = removeStrip ? FanfareEngine::StripClear::wholeStrip
+                                           : FanfareEngine::StripClear::plugins;
+            if (!safeThis->engine.clearStrip(i, clear)) {
+              safeThis->showSongStatus(TR_ID("status:rack_busy", "Audio is busy. Try again."));
+              return;
             }
-            if (i >= 0 && i < safeThis->rackSlotComponents.size()) {
-              auto *comp = safeThis->rackSlotComponents[i];
-              if (comp != nullptr)
-                comp->repaint();
+            auto *strip = safeThis->rackSlotComponents[i];
+            if (removeStrip) {
+              Fanfare::StageSetupManager::getInstance().clearSongControlsForStrip(i);
+              strip->setVacant(!safeThis->hasStripFeed(i));
+              strip->updateInputSelector();
+              for (auto *comp : safeThis->rackSlotComponents)
+                comp->updateOutputSelector();
+              safeThis->refreshSlotMidiDeviceRouting();
             }
-            safeThis->resized();
-            safeThis->repaint();
+            if (strip->isVacant() && safeThis->focusedStripIndex == i)
+              safeThis->setFocusedStrip(-1);
+            else
+              safeThis->resized();
+            strip->repaint();
           });
     };
 
@@ -1378,7 +1381,8 @@ void MainComponent::setupSlotComponents() {
       m.addSectionHeader("Expand Empty Strip");
       for (int sIdx = 1; sIdx < rackSlotComponents.size(); ++sIdx) {
         auto *sc = rackSlotComponents[sIdx];
-        if (sc != nullptr && sc->getIsCollapsed() && sc->isUnusedEmptyStrip()) {
+        if (sc != nullptr && !sc->isVacant() &&
+            sc->getIsCollapsed() && sc->isUnusedEmptyStrip()) {
           m.addItem(sIdx, "Expand Strip " + juce::String(sIdx + 1) +
                               (sc == comp ? " (Next)" : ""));
         }

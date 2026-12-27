@@ -1079,26 +1079,48 @@ void RackSlotComponent::lookAndFeelChanged() {
   repaint();
 }
 
-bool RackSlotComponent::isUnusedEmptyStrip() const {
-  if (isMonitorIn || isReturn || slotIndex == 0 || slotIndex >= 100)
-    return false;
-  if (slot.isPersistent())
-    return false;
+bool RackSlotComponent::hasConfiguredSourceOrLayer() const {
   if (slot.getInputChannelIndex() >= 0)
-    return false;
+    return true;
   if (kMp3DecksEnabled && slot.getMp3Player().hasAnyTracks())
-    return false;
+    return true;
   for (int i = 0; i < RackSlot::kMaxChainSlots; ++i) {
     if (slot.getPluginInstance(i) != nullptr || slot.isChainSlotMidiOut(i) ||
         slot.isChainSlotSynth(i) || slot.isChainSlotFm(i) || slot.isChainSlotB3(i) ||
         slot.isChainSlotEp(i) || slot.isChainSlotSoundFont(i) ||
         slot.isChainSlotGrand73(i))
-      return false;
+      return true;
   }
+  return false;
+}
+
+bool RackSlotComponent::isUnusedEmptyStrip() const {
+  if (!canHideEmptyStrip())
+    return false;
   const auto n = slot.getName().trim();
   if (n.isNotEmpty() && !n.startsWithIgnoreCase("Slot "))
     return false;
   return true;
+}
+
+bool RackSlotComponent::hasMidiTransform() const {
+  return slot.getArpeggiator().enabled.load() || slot.getHarmonizer().enabled.load() ||
+         slot.getTransposeSemis() != 0 || std::abs(slot.getVelocityCurve()) >= 0.001f ||
+         std::abs(slot.getVelocityCurveMidX() - 0.5f) >= 0.001f ||
+         slot.getVelocityMin() != 1 || slot.getVelocityMax() != 127 ||
+         !slot.getAllowSustain() || !slot.getAllowModWheel() || !slot.getAllowPitchBend() ||
+         !slot.getAllowAftertouch() || !slot.getAllowProgramChange();
+}
+
+bool RackSlotComponent::canHideEmptyStrip() const {
+  if (isMonitorIn || isReturn || slotIndex == 0 || slotIndex >= 100 ||
+      slot.isPersistent() || hasConfiguredSourceOrLayer() ||
+      slot.hasActivePlugins() || hasMidiTransform())
+    return false;
+  for (int i = 0; i < RackSlot::kMaxChainSlots; ++i)
+    if (slot.isChainSlotPedalboard(i))
+      return false;
+  return !slot.getSampler().hasConfiguredPads();
 }
 
 void RackSlotComponent::Mp3BadgeButton::paintButton(juce::Graphics &g,
@@ -1364,7 +1386,19 @@ void RackSlotComponent::timerCallback() {
   }
 
   bool unusedNow = isUnusedEmptyStrip();
-  if (unusedNow != prevUnusedEmpty) {
+  const bool midiTransform = hasMidiTransform();
+  if (midiTransform != prevMidiTransform) {
+    prevMidiTransform = midiTransform;
+    Fanfare::setButtonRole(arpButton, midiTransform ? Fanfare::ButtonRole::Primary
+                                                  : Fanfare::ButtonRole::Standard);
+    arpButton.setToggleState(midiTransform, juce::dontSendNotification);
+  }
+  const bool shouldReveal = vacant && !canHideEmptyStrip();
+  if (unusedNow != prevUnusedEmpty || shouldReveal) {
+    if (shouldReveal) {
+      vacant = false;
+      isCollapsed = false;
+    }
     prevUnusedEmpty = unusedNow;
     resized();
     stateChanged = true;
@@ -2962,8 +2996,11 @@ void RackSlotComponent::showStripActionsMenu() {
   menu.addItem(10, TR_ID("menu:29ff48a6", "Rename strip..."));
   menu.addItem(11, TR_ID("menu:33a8b852", "Strip colour..."));
   menu.addSeparator();
-  if (onClearStrip)
-    menu.addItem(16, TR_ID("menu:364c65b9", "Clear strip (unload plugins + CCs)..."));
+  if (onClearStrip) {
+    menu.addItem(16, TR_ID("menu:clear_strip_plugins", "Clear Plug-ins") + "...");
+    if (!isMonitorIn)
+      menu.addItem(18, TR_ID("menu:clear_rack_strip", "Clear Strip") + "...");
+  }
 
   juce::Component::SafePointer<RackSlotComponent> safe(this);
   menu.showMenuAsync(
@@ -2984,7 +3021,8 @@ void RackSlotComponent::showStripActionsMenu() {
           case 9: safe->showLoadStripMenu(); break;
           case 10: safe->showRenameDialog(); break;
           case 11: safe->showColorPalette(); break;
-          case 16: if (safe->onClearStrip) safe->onClearStrip(); break;
+          case 16: if (safe->onClearStrip) safe->onClearStrip(false); break;
+          case 18: if (safe->onClearStrip) safe->onClearStrip(true); break;
           case 12: if (safe->onShowFm) safe->onShowFm(); break;
           case 13: if (safe->onShowB3) safe->onShowB3(); break;
           case 14: if (safe->onShowEp) safe->onShowEp(); break;
@@ -3201,6 +3239,12 @@ juce::String RackSlotComponent::getActiveNoteRangeString() const {
     return "C-1 - G9 (Full)";
 
   return midiNoteName(activeLow) + " - " + midiNoteName(activeHigh);
+}
+
+void RackSlotComponent::updateInputSelector() {
+  const int input = slot.getInputChannelIndex();
+  const int id = input < 0 ? 1 : input + (slot.isInputStereo() ? 1002 : 2);
+  inputSelector.setSelectedId(id, juce::dontSendNotification);
 }
 
 void RackSlotComponent::updateOutputSelector() {
