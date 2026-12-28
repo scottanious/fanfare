@@ -2,6 +2,7 @@
 
 #include "ButtonRoles.h"
 #include "MidiLearnBus.h"
+#include "MixerStripLabels.h"
 #include "StageSetupManager.h"
 
 namespace Fanfare {
@@ -10,7 +11,7 @@ class StageMidiControlsEditor final : public juce::Component, private juce::Chan
 public:
     struct Callbacks {
         std::function<int()> stripLimit;
-        std::function<juce::String(int)> stripName;
+        std::function<juce::String(int)> stripLabel;
         std::function<int(StageControl, int)> legacy;
         std::function<void(StageControl, int)> clearLegacy;
         std::function<void()> showMonitor;
@@ -25,10 +26,14 @@ public:
         scope.addItem("Override in this song", 2);
         scope.setSelectedId(1, juce::dontSendNotification);
         source.setTextWhenNothingSelected("Choose a MIDI source role");
-        action.setTitle("Command");
-        target.setTitle("Mixer position");
-        scope.setTitle("Save mapping in");
-        source.setTitle("MIDI source role");
+        const auto labelField = [](juce::Label& label, juce::ComboBox& field,
+                                   const juce::String& text) {
+            label.setText(text, juce::dontSendNotification);
+            field.setTitle(text);
+        };
+        labelField(actionLabel, action, TR_ID("stage-midi:command", "Command"));
+        labelField(scopeLabel, scope, TR_ID("stage-midi:scope", "Save mapping in"));
+        labelField(sourceLabel, source, TR_ID("stage-midi:source", "MIDI source role"));
         action.onChange = [this] { cancelLearn(); rebuildTargets(); refresh(); };
         target.onChange = scope.onChange = source.onChange = [this] { cancelLearn(); refresh(); };
         follow.onClick = [this] { cancelLearn(); };
@@ -48,13 +53,14 @@ public:
         readout.setCaretVisible(false);
         status.setJustificationType(juce::Justification::centredLeft);
         for (auto* child : std::initializer_list<juce::Component*>{
-            &context, &action, &target, &scope, &source, &follow, &readout,
+            &context, &actionLabel, &targetLabel, &scopeLabel, &sourceLabel,
+            &action, &target, &scope, &source, &hint, &follow, &readout,
             &learn, &inherit, &disable, &remove, &monitor, &status})
             addAndMakeVisible(*child);
         StageSetupManager::getInstance().addChangeListener(this);
         rebuildTargets();
         refresh();
-        setSize(720, 425);
+        setSize(720, 455);
     }
 
     ~StageMidiControlsEditor() override {
@@ -67,12 +73,19 @@ public:
     void resized() override {
         auto area = getLocalBounds().reduced(12);
         context.setBounds(area.removeFromTop(30));
-        for (auto* pair : {&action, &scope}) {
-            auto row = area.removeFromTop(34).reduced(0, 2);
-            pair->setBounds(row.removeFromLeft(row.getWidth() / 2).reduced(2, 0));
-            (pair == &action ? target : source).setBounds(row.reduced(2, 0));
-        }
-        follow.setBounds(area.removeFromTop(27));
+        const auto layoutField = [](juce::Label& label, juce::ComboBox& field,
+                                    juce::Rectangle<int> bounds) {
+            label.setBounds(bounds.removeFromTop(18));
+            field.setBounds(bounds);
+        };
+        auto commandRow = area.removeFromTop(48).reduced(0, 2);
+        layoutField(actionLabel, action, commandRow.removeFromLeft(commandRow.getWidth() / 2).reduced(2, 0));
+        layoutField(targetLabel, target, commandRow.reduced(2, 0));
+        auto scopeRow = area.removeFromTop(48).reduced(0, 2);
+        layoutField(scopeLabel, scope, scopeRow.removeFromLeft(scopeRow.getWidth() / 2).reduced(2, 0));
+        layoutField(sourceLabel, source, scopeRow.reduced(2, 0));
+        hint.setBounds(area.removeFromTop(26));
+        follow.setBounds(area.removeFromTop(follow.isVisible() ? 27 : 0));
         status.setBounds(area.removeFromBottom(40));
         auto buttons = area.removeFromBottom(32);
         const auto width = buttons.getWidth() / 5;
@@ -89,19 +102,28 @@ private:
     void rebuildTargets() {
         const auto previous = target.getSelectedId();
         target.clear(juce::dontSendNotification);
-        if (!stageAction(command()).needsStrip) {
+        const bool needsStrip = stageAction(command()).needsStrip;
+        const auto label = needsStrip ? TR_ID("stage-midi:mixer-strip", "Mixer strip")
+                                      : TR_ID("stage-midi:target", "Target");
+        targetLabel.setText(label, juce::dontSendNotification);
+        target.setTitle(label);
+        if (!needsStrip) {
             target.setTextWhenNothingSelected("Current song");
             target.setEnabled(false);
             return;
         }
-        target.setTextWhenNothingSelected("Choose a mixer position");
-        target.setEnabled(true);
-        const int first = command() == StageControl::backingPlayPause ? 1 : 0;
-        for (int i = first; i < callbacks.stripLimit(); ++i)
-            target.addItem("Strip " + juce::String(i) + " / " + callbacks.stripName(i), i + 1);
-        if (target.getNumItems() > 0)
-            target.setSelectedId(previous > first && previous <= callbacks.stripLimit() ? previous : first + 1,
-                                 juce::dontSendNotification);
+        const auto limit = callbacks.stripLimit();
+        for (int i = 1; i < limit; ++i)
+            target.addItem(callbacks.stripLabel(i), i + 1);
+        if (limit > 0 && command() != StageControl::backingPlayPause)
+            target.addItem(callbacks.stripLabel(0), 1);
+        const bool hasTargets = target.getNumItems() > 0;
+        target.setEnabled(hasTargets);
+        target.setTextWhenNothingSelected(hasTargets
+            ? TR_ID("stage-midi:choose-strip", "Choose a mixer strip")
+            : TR_ID("stage-midi:no-strips", "No mixer strips available"));
+        if (target.indexOfItemId(previous) >= 0)
+            target.setSelectedId(previous, juce::dontSendNotification);
     }
 
     static juce::String describes(const StageControlBinding& binding) {
@@ -130,9 +152,17 @@ private:
             ++id;
         }
         const auto song = callbacks.songName();
-        context.setText("Setup  " + setup.name + "     Song  " + (song.isEmpty() ? "Untitled" : song),
+        context.setText(TR_ID("stage-midi:active-setup", "Active setup") + "  " + setup.name
+                            + "     Song  " + (song.isEmpty() ? "Untitled" : song),
                         juce::dontSendNotification);
+        if (stageAction(command()).needsStrip && scope.getSelectedId() == 1)
+            hint.setText(TR_ID("stage-midi:shared-position",
+                "Shared mappings follow the strip number across songs using this setup."),
+                juce::dontSendNotification);
+        else
+            hint.setText({}, juce::dontSendNotification);
         follow.setVisible(stageAction(command()).allowsFollow);
+        resized();
         const auto overrides = manager.getSongControlOverrides();
         const auto shared = manager.getControl(command(), strip());
         const auto local = std::find_if(overrides.begin(), overrides.end(), [this](const auto& binding) {
@@ -156,12 +186,12 @@ private:
         text += "\n\nActive setup mappings\n";
         for (const auto& binding : setup.controls)
             text += juce::String(stageAction(binding.action).label)
-                + (binding.strip >= 0 ? " / Strip " + juce::String(binding.strip) : juce::String{})
+                + (binding.strip >= 0 ? " / " + mixerStripPositionLabel(binding.strip) : juce::String{})
                 + "  " + describes(binding) + "\n";
         text += "\nSong mappings\n";
         for (const auto& binding : overrides)
             text += juce::String(stageAction(binding.action).label)
-                + (binding.strip >= 0 ? " / Strip " + juce::String(binding.strip) : juce::String{})
+                + (binding.strip >= 0 ? " / " + mixerStripPositionLabel(binding.strip) : juce::String{})
                 + "  " + describes(binding) + "\n";
         readout.setText(text, false);
         const bool targetExists = !stageAction(command()).needsStrip || target.getSelectedId() > 0;
@@ -266,7 +296,7 @@ private:
     }
 
     Callbacks callbacks;
-    juce::Label context, status;
+    juce::Label context, actionLabel, targetLabel, scopeLabel, sourceLabel, hint, status;
     juce::ComboBox action, target, scope, source;
     juce::ToggleButton follow{"Click follows CC value"};
     juce::TextEditor readout;

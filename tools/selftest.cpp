@@ -19,6 +19,7 @@
 #include "HelpLauncher.h"
 #include "LiveMidiMonitorState.h"
 #include "MasterOutputLimiter.h"
+#include "MixerStripLabels.h"
 #include "NoteRangeComponent.h"
 #include "PianoKeyGeometry.h"
 #include "SamplerDragPayloads.h"
@@ -1686,6 +1687,12 @@ void runEvaluationRegressionTests(CheckFn&& check) {
         check(allFinite, "Eval-D21: LushReverb recovers to finite output after NaN input");
     }
 
+    check(Fanfare::mixerStripTargetLabel(0, "Slot 1", true) == "Monitor In"
+          && Fanfare::mixerStripTargetLabel(1, "Slot 2", true) == "Strip 1"
+          && Fanfare::mixerStripTargetLabel(2, "Keys", false) == "Strip 2 / Keys"
+          && Fanfare::mixerStripTargetLabel(3, "Slot 4", false) == "Strip 3 / Slot 4",
+          "Mixer strips: legacy defaults use mixer positions and custom names survive");
+
     // M6.3: FanfareEngine::applyRig resets slots on short or absent channels array
     {
         FanfareEngine eng;
@@ -1710,13 +1717,18 @@ void runEvaluationRegressionTests(CheckFn&& check) {
                                    eng.getSlot(3)->isBypassed();
         check(trailingReset, "Eval-D5: applyRig resets trailing slots when channels array is short");
 
-        // Absent channels key
+        // Absent channels key resets Monitor In and the first numbered strip.
+        eng.getSlot(1)->setNameManual("Old lead");
+        eng.getSlot(1)->setBypass(false);
         auto* emptyRig = new juce::DynamicObject();
         eng.applyRig(juce::var(emptyRig));
-        const bool slot0Reset = eng.getSlot(0) != nullptr &&
-                                eng.getSlot(0)->getName() == "Slot 1" &&
-                                eng.getSlot(0)->isBypassed();
-        check(slot0Reset, "Eval-D5: applyRig resets all slots when channels key is absent");
+        const auto& monitor = *eng.getSlot(0);
+        const auto& firstStrip = *eng.getSlot(1);
+        const bool monitorReset = monitor.getName() == "Monitor In" && monitor.isBypassed();
+        const bool firstStripReset = firstStrip.isNameAuto() && firstStrip.isBypassed()
+            && Fanfare::mixerStripDisplayName(1, firstStrip.getName(), firstStrip.isNameAuto()) == "Strip 1";
+        check(monitorReset && firstStripReset,
+              "Eval-D5: applyRig resets Monitor In and the first numbered strip when channels are absent");
     }
 
     // M6.4: FmSynthProcessor::prepare(0.0, 512) clamps sample rate safely
@@ -3613,8 +3625,8 @@ void runSoundFontSlotTests(CheckFn&& check) {
 
     // StageSetupManager: alias resolution, 1-board collapse, per-device conditioning, JSON round-trip
     {
-        auto& sm = Fanfare::StageSetupManager::getInstance();
-        const auto savedBackup = sm.toJsonVar();
+        const juce::TemporaryFile stageStore(".json");
+        Fanfare::StageSetupManager sm(stageStore.getFile());
 
         juce::var testJson = juce::JSON::parse(R"({
             "version": 1,
@@ -3837,7 +3849,50 @@ void runSoundFontSlotTests(CheckFn&& check) {
             check(!cc("M-VAVE SMC-Mixer", 44, 100), "Stage MIDI: a missing device does not leave an active command");
         }
 
-        sm.fromJsonVar(savedBackup);
+        const juce::TemporaryFile singleFile(".json");
+        const juce::TemporaryFile libraryFile(".json");
+        const juce::TemporaryFile destinationStore(".json");
+        Fanfare::StageSetupManager destination(destinationStore.getFile());
+        check(destination.fromJsonVar(testJson) && sm.addGlobalAlias("Tour Faders"),
+            "Stage Setup transfer: destination and source can have different roles");
+        const auto originalActive = destination.getActiveSetupId();
+        auto audioProfile = sm.getAllSetups().front();
+        audioProfile.audio.includeAudio = true;
+        audioProfile.audio.outputDeviceName = "Stage Interface";
+        sm.updateSetup(audioProfile);
+        const auto sourceSetups = sm.getAllSetups();
+        const auto& source = sourceSetups.front();
+        check(!source.controls.empty() && sm.exportSetupToFile(source.id, singleFile.getFile()),
+            "Stage Setup transfer: export the selected setup with shared controls");
+        const auto importedId = destination.importSetupFromFile(singleFile.getFile());
+        const auto afterImport = destination.getAllSetups();
+        check(importedId.isNotEmpty() && importedId != source.id
+            && destination.getActiveSetupId() == originalActive
+            && afterImport.size() == 3 && afterImport[0].id == "s-2board"
+            && afterImport[0].name == "Cover Band 2-Board" && afterImport[1].id == "s-1board"
+            && afterImport.back().name == "Cover Band 2-Board (2)",
+            "Stage Setup transfer: a colliding import adds a copy and keeps the destination active");
+        check(sm.exportToFile(libraryFile.getFile())
+            && destination.importSetupFromFile(libraryFile.getFile()).isEmpty()
+            && !destination.importFromFile(singleFile.getFile())
+            && destination.getAllSetups().size() == afterImport.size(),
+            "Stage Setup transfer: single and full-library imports reject each other's files");
+        Fanfare::StageSetupManager reopened(destinationStore.getFile());
+        const auto savedSetups = reopened.getAllSetups();
+        const auto& copied = savedSetups.back();
+        const auto knownRole = std::find_if(copied.bindings.begin(), copied.bindings.end(), [](const auto& b) {
+            return b.aliasName == "Control Surface" && b.physicalDeviceName == "nanoKONTROL2";
+        });
+        const auto& destinationRoles = savedSetups.front().bindings;
+        check(reopened.getActiveSetupId() == originalActive && copied.id == importedId
+            && knownRole != copied.bindings.end() && !copied.controls.empty() && !source.controls.empty()
+            && copied.audio.includeAudio && copied.audio.outputDeviceName == "Stage Interface"
+            && copied.controls.front().cc == source.controls.front().cc
+            && copied.controls.front().targets(source.controls.front())
+            && std::any_of(destinationRoles.begin(), destinationRoles.end(), [](const auto& b) {
+                return b.aliasName == "Tour Faders" && b.physicalDeviceName.isEmpty()
+                    && b.missing == Fanfare::MissingMidiRole::unassigned;
+            }), "Stage Setup transfer: restart preserves controls and leaves new roles unassigned in other setups");
     }
 
     // Master MIDI Clock Engine: TapTempoTracker, MidiClockInTracker, MidiClockOutGenerator
